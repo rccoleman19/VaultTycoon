@@ -4,7 +4,7 @@ extends "res://tests/test_runner.gd"
 # sealing, with clock-only advances to qualify sustained idle. Step fields use get(), so
 # the exact same file can run against b70444f2 as a regression control.
 const AIR_CELL := Vector2i(25, 12)
-const RECLAIM_HELP := "Reclamation: +18 salvage now, +18 every 30 s, 6 times"
+const RECLAIM_HELP := "Reclamation: +18 salvage now, +18 every 25 s, 8 times"
 
 
 func _run() -> void:
@@ -257,22 +257,24 @@ func _test_spend_nudge() -> void:
 	_assert_equal(str(step.get("text", "")), "Next: YOU spend 8: build Rec Console · THEY craft", "T3 idle default turns stored salvage into useful building advice")
 	_assert_equal(str(step.get("action", "")), "spend", "T3 affordable construction exposes the spend action")
 	_assert_equal(game.food_system.salvage, 8, "T3 spend advice leaves purchase to the player")
-	# Any real idle resident is enough; a string containing Idle is not the
-	# simulation's exact Idle state and cannot qualify by substring matching.
+	# Hold Day 7 promotes an affordable sink without the 3 s idle-crew wait, so
+	# a busy crew, a lookalike non-Idle state, and a drafted idle resident all
+	# still see the Rec spend. The idle-only gate still applies to non-hold
+	# default and leave-on steps (covered below with the unpaid Med Bed).
 	for resident: VaultResident in game.residents:
 		resident.state = "Excavating rock"
 	step = _next_step(game)
-	_assert_true("YOU spend" not in str(step.get("text", "")), "T3 busy crew never receive an idle spend nudge")
+	_assert_equal(str(step.get("text", "")), "Next: YOU spend 8: build Rec Console · THEY craft", "T3 hold Day 7 names the Rec spend even when the crew is busy")
 	for resident: VaultResident in game.residents:
 		resident.state = "Idle on defaults"
 	step = _next_step(game)
-	_assert_true("YOU spend" not in str(step.get("text", "")), "T3 only the real Idle state qualifies")
+	_assert_equal(str(step.get("text", "")), "Next: YOU spend 8: build Rec Console · THEY craft", "T3 hold Day 7 names the Rec spend even when no resident is exactly Idle")
 	game.residents[0].state = "Idle"
 	step = _next_step(game)
 	_assert_equal(str(step.get("text", "")), "Next: YOU spend 8: build Rec Console · THEY craft", "T3 one live undrafted idle resident enables useful spend advice")
 	game.residents[0].drafted = true
 	step = _next_step(game)
-	_assert_true("YOU spend" not in str(step.get("text", "")), "T3 drafted idle crew do not qualify")
+	_assert_equal(str(step.get("text", "")), "Next: YOU spend 8: build Rec Console · THEY craft", "T3 hold Day 7 names the Rec spend even when the idle resident is drafted")
 	game.residents[0].drafted = false
 	game.food_system.salvage = 7
 	step = _next_step(game)

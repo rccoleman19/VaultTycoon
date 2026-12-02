@@ -225,8 +225,8 @@ const IDLE_START_PREFS_SECTION := "idle_start"
 const RECLAIM_VERSION := 1
 const RECLAIM_START_SALVAGE := 18
 const RECLAIM_DELIVERY := 18
-const RECLAIM_INTERVAL := 30.0
-const RECLAIM_DELIVERIES := 6
+const RECLAIM_INTERVAL := 25.0
+const RECLAIM_DELIVERIES := 8
 var reclaim_active := false
 # A player tap on the reclaim button pauses reclamation the Cook started (not saved: a load resumes).
 var reclaim_paused := false

@@ -2979,7 +2979,7 @@ func _choose_salvage_next_step(step: Dictionary) -> Dictionary:
 		step["tool"] = "select"
 		step["action"] = "spend"
 		return step
-	var plan_sink := salvage_survival_sink(postseal_spendable) if idle else -1
+	var plan_sink := salvage_survival_sink(postseal_spendable) if (idle or (hold_day7 and target == null)) else -1
 	var day7_charge := false
 	if plan_sink < 0 and hold_day7:
 		plan_sink = _day7_hold_nudge_kind(postseal_spendable)

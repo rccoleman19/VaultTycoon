@@ -120,10 +120,12 @@ func _test_idle_window() -> void:
 		_next(game)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 repeated getters are idempotent at the beginning of an idle interval")
 	_advance_clock(game, 1.0)
-	_assert_no_salvage_action(game, "T1 one second between jobs never triggers a salvage action")
+	# Hold Day 7 promotes the affordable sink without the 3 s idle wait; the
+	# window itself is still measured by _has_idle_crew below.
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 names the Rec spend after one second")
 	_advance_clock(game, 1.9)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 2.9 seconds does not meet the sustained window")
-	_assert_no_salvage_action(game, "T1 2.9 second idle keeps the underlying Next")
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 still names the Rec spend at 2.9 seconds")
 	_advance_clock(game, 0.1)
 	_assert_true(game.player_orders._has_idle_crew(), "T1 exactly 3.0 sim seconds qualifies as sustained idle")
 	_assert_equal(_text(game), SPEND_REC, "T1 sustained idle permits the affordable spend nudge")
@@ -173,7 +175,7 @@ func _test_idle_window() -> void:
 	_assert_true(game.apply_snapshot(snapshot), "T1 the real snapshot loader accepts the same-clock fixture")
 	game.player_orders.refresh()
 	_assert_false(game.player_orders._has_idle_crew(), "T1 loading at the same sim time resets the old residents' idle intervals")
-	_assert_no_salvage_action(game, "T1 loading clears the old held presentation")
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 still names the Rec spend after load resets the idle window")
 	_advance_clock(game, 2.9)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 loaded residents need a fresh complete idle window")
 	_advance_clock(game, 0.1)
@@ -204,7 +206,7 @@ func _test_hold() -> void:
 	_advance_clock(game, 0.9)
 	_assert_equal(_text(game), held, "T2 a held presentation persists at 1.9 seconds despite stable busy input")
 	_advance_clock(game, 0.1)
-	_assert_true("YOU spend" not in _text(game), "T2 stable busy input takes effect after the 2.0 second hold expires")
+	_assert_equal(_text(game), SPEND_REC, "T2 after the 2.0 second hold expires, hold Day 7 still names the Rec spend")
 	# Establish a fresh positive hold, then create an actual CRITICAL resident.
 	game.residents[0].state = "Idle"
 	game.player_orders.refresh()

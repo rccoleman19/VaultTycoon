@@ -233,7 +233,7 @@ func _test_salvage_real_recovery() -> void:
 const FALLBACK_DAY_SEVEN_NEXT := "Next: YOU designate needs · THEY hold Day 7"
 const FALLBACK_DAY_SEVEN_HELP := "Keep designating dig/build/stockpile. Defaults keep food, power, and air running."
 const FALLBACK_RECOVERY_BOUND := 120.0
-const FALLBACK_RECLAIM_HELP := "Reclamation: +18 salvage now, +18 every 30 s, 6 times"
+const FALLBACK_RECLAIM_HELP := "Reclamation: +18 salvage now, +18 every 25 s, 8 times"
 const FALLBACK_SPEND_GROW_NEXT := "Next: YOU spend 18: fit Grow Tray Mk II"
 const FALLBACK_SPEND_GROW_HELP := "Select the Grow Tray and fit Mk II in its inspector."
 

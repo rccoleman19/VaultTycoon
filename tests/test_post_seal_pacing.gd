@@ -1,14 +1,14 @@
 extends "res://tests/test_runner.gd"
 
 # Post-seal pacing (QA-d #2/#3/#4): life support is supplied first after the seal; a player-started
-# reclamation income funds a choice every ~30 s.
+# reclamation income funds a choice every 25 s.
 
 
 func _run() -> void:
 	_run_case("after the seal, life-support blueprints are supplied before others", _test_life_support_rule)
 	_run_case("a second Grow Tray cannot take the Air Recycler's salvage", _test_life_support_sim)
 	_run_case("reclamation is a post-seal choice the player starts once", _test_reclaim_gate)
-	_run_case("reclamation pays +18 every 30 s, 6 times, then stops", _test_reclaim_schedule)
+	_run_case("reclamation pays +18 every 25 s, 8 times, then stops", _test_reclaim_schedule)
 	_run_case("the reclamation save key is additive, versioned and validated", _test_reclaim_save)
 	_run_case("with reclamation started, cooking and meal haul lead until Stock 16 is met", _test_meal_priority)
 	_run_case("the Mk II offer covers every unlocked fit and an unpowered tray", _test_offer_order)
@@ -100,7 +100,7 @@ func _test_reclaim_gate() -> void:
 	_assert_equal(game.food_system.salvage, 18, "no second start payout")
 	game.player_orders.refresh()
 	_assert_true(game.player_orders.reclaim_button.disabled, "button becomes a readout")
-	_assert_equal(game.player_orders.reclaim_button.text, "Reclamation · +18 in 30 s · 6 left", "readout counts down")
+	_assert_equal(game.player_orders.reclaim_button.text, "Reclamation · +18 in 25 s · 8 left", "readout counts down")
 	game.ended = true
 	_assert_false(game.can_start_reclamation(), "an ended wing cannot start it")
 	_dispose(game)
@@ -113,15 +113,15 @@ func _test_reclaim_schedule() -> void:
 	game.food_system.salvage = 0
 	game.start_reclamation()
 	game.food_system.salvage = 0
-	game._advance_reclamation(29.9)
-	_assert_equal(game.food_system.salvage, 0, "nothing before 30 s")
+	game._advance_reclamation(24.9)
+	_assert_equal(game.food_system.salvage, 0, "nothing before 25 s")
 	game._advance_reclamation(0.1)
-	_assert_equal(game.food_system.salvage, 18, "+18 at 30 s")
-	game._advance_reclamation(95.0)
-	_assert_equal(game.food_system.salvage, 72, "+18 at 60, 90 and 120 s")
+	_assert_equal(game.food_system.salvage, 18, "+18 at 25 s")
+	game._advance_reclamation(80.0)
+	_assert_equal(game.food_system.salvage, 72, "+18 at 50, 75 and 100 s")
 	game._advance_reclamation(1000.0)
-	_assert_equal(game.food_system.salvage, 108, "stops after 6 deliveries (108)")
-	_assert_equal(game.reclaim_paid, 6, "6 paid")
+	_assert_equal(game.food_system.salvage, 144, "stops after 8 deliveries (144)")
+	_assert_equal(game.reclaim_paid, 8, "8 paid")
 	game.player_orders.refresh()
 	_assert_equal(game.player_orders.reclaim_button.text, "Reclamation complete", "complete readout")
 	_dispose(game)
@@ -161,7 +161,7 @@ func _test_reclaim_save() -> void:
 	json.erase(VaultGame.RECLAIM_KEY)
 	_assert_true(other.apply_snapshot(json), "a save without the key loads")
 	_assert_false(other.reclaim_active, "and is inactive")
-	for bad: Variant in [5, {"version": 2, "elapsed": 1.0, "paid": 0}, {"version": 1, "elapsed": -1.0, "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 7}, {"version": 1, "elapsed": "x", "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 1.5}]:
+	for bad: Variant in [5, {"version": 2, "elapsed": 1.0, "paid": 0}, {"version": 1, "elapsed": -1.0, "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 9}, {"version": 1, "elapsed": "x", "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 1.5}]:
 		var broken := json.duplicate(true)
 		broken[VaultGame.RECLAIM_KEY] = bad
 		_assert_false(other.apply_snapshot(broken), "rejects %s" % [bad])
@@ -340,7 +340,7 @@ func _test_texts_fit() -> void:
 	for text: String in ["Tray unpowered · Charge Mk II 18", "Charge Mk II · 18 · +3 power", "Air Mk II · 18 salvage · -1 power", "Grow Tray Mk II · 18 salvage", "Spend 999: build Nutrient Station", "Spend 999: build Rec Console", "Spend 999: build Charge Node"]:
 		var room := _room(orders, orders.upgrade_offer_button, text)
 		_assert_true(room >= 12.0, "offer '%s' fits with %.0f px to spare" % [text, room])
-	for text: String in ["Begin reclamation · +18 salvage", "Reclamation · +18 in 30 s · 6 left", "Reclamation complete"]:
+	for text: String in ["Begin reclamation · +18 salvage", "Reclamation · +18 in 25 s · 8 left", "Reclamation complete"]:
 		var room := _room(orders, orders.reclaim_button, text)
 		_assert_true(room >= 12.0, "reclaim '%s' fits with %.0f px to spare" % [text, room])
 	_dispose(game)
