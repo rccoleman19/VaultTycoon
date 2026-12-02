@@ -10,6 +10,7 @@ func _run() -> void:
 	_run_case("reclamation is a post-seal choice the player starts once", _test_reclaim_gate)
 	_run_case("reclamation pays +18 every 25 s, 8 times, then stops", _test_reclaim_schedule)
 	_run_case("the reclamation save key is additive, versioned and validated", _test_reclaim_save)
+	_run_case("a v1 (30 s x 6) reclamation save maps onto the 25 s x 8 schedule", _test_reclaim_save_v1)
 	_run_case("with reclamation started, cooking and meal haul lead until Stock 16 is met", _test_meal_priority)
 	_run_case("the Mk II offer covers every unlocked fit and an unpowered tray", _test_offer_order)
 	_run_case("idle post-seal salvage is pointed at the next useful build", _test_salvage_nudge)
@@ -148,7 +149,7 @@ func _test_reclaim_save() -> void:
 	game._advance_reclamation(45.0)
 	var snapshot := game.create_snapshot()
 	_assert_true(snapshot.has(VaultGame.RECLAIM_KEY), "the key is written once started")
-	_assert_equal(snapshot.get(VaultGame.RECLAIM_KEY), {"version": 1, "elapsed": 45.0, "paid": 1}, "additive versioned key")
+	_assert_equal(snapshot.get(VaultGame.RECLAIM_KEY), {"version": 2, "elapsed": 45.0, "paid": 1}, "additive versioned key (v2 = 25 s x 8)")
 	_assert_equal(snapshot.keys().back(), VaultGame.RECLAIM_KEY, "appended after every existing key")
 	var json := snapshot.duplicate(true)
 	var other := game
@@ -161,13 +162,66 @@ func _test_reclaim_save() -> void:
 	json.erase(VaultGame.RECLAIM_KEY)
 	_assert_true(other.apply_snapshot(json), "a save without the key loads")
 	_assert_false(other.reclaim_active, "and is inactive")
-	for bad: Variant in [5, {"version": 2, "elapsed": 1.0, "paid": 0}, {"version": 1, "elapsed": -1.0, "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 9}, {"version": 1, "elapsed": "x", "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 1.5}]:
+	for bad: Variant in [5, {"version": 3, "elapsed": 1.0, "paid": 0}, {"version": 0, "elapsed": 1.0, "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 7}, {"version": 2, "elapsed": 1.0, "paid": 9}, {"version": 2, "elapsed": -1.0, "paid": 0}, {"version": 1, "elapsed": -1.0, "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 9}, {"version": 1, "elapsed": "x", "paid": 0}, {"version": 1, "elapsed": 1.0, "paid": 1.5}]:
 		var broken := json.duplicate(true)
 		broken[VaultGame.RECLAIM_KEY] = bad
 		_assert_false(other.apply_snapshot(broken), "rejects %s" % [bad])
 	var unsealed: Dictionary = snapshot.duplicate(true)
 	unsealed.breach.phase = BreachSystem.Phase.OPEN
 	_assert_false(other.apply_snapshot(unsealed), "a save whose hatch is not sealed is already rejected (so the key never meets an unsealed wing)")
+	_dispose(game)
+
+
+# A sealed, reclaiming wing's snapshot with the reclamation key replaced by `reclaim`.
+func _reclaim_snapshot(game: VaultGame, reclaim: Dictionary) -> Dictionary:
+	var snapshot := game.create_snapshot().duplicate(true)
+	snapshot[VaultGame.RECLAIM_KEY] = reclaim
+	return snapshot
+
+
+func _test_reclaim_save_v1() -> void:
+	var game := _spawn_game()
+	game.begin_shift()
+	_seal(game)
+	game.start_reclamation()
+	# v1 complete (paid 6 of 6 at 180 s): complete under the new schedule, nothing more is paid.
+	_assert_true(game.apply_snapshot(_reclaim_snapshot(game, {"version": 1, "elapsed": 180.0, "paid": 6})), "a complete v1 save loads")
+	_assert_true(game.reclaim_active, "v1 complete: still active")
+	_assert_equal(game.reclaim_paid, VaultGame.RECLAIM_DELIVERIES, "v1 complete: paid maps to 8")
+	_assert_true(game.reclaim_elapsed >= 200.0 - 0.001, "v1 complete: elapsed at least 8 x 25 s")
+	_assert_equal(game.reclaim_seconds_to_next(), -1.0, "v1 complete: no next delivery")
+	game.food_system.salvage = 0
+	for i in 600:
+		game._advance_reclamation(0.1)
+	_assert_equal(game.food_system.salvage, 0, "v1 complete: no payout across 60 s of ticks")
+	game.player_orders.refresh()
+	_assert_equal(game.player_orders.reclaim_button.text, "Reclamation complete", "v1 complete: complete readout")
+	_assert_equal(game.create_snapshot().get(VaultGame.RECLAIM_KEY), {"version": 2, "elapsed": 200.0, "paid": 8}, "v1 complete re-saves as v2 complete")
+	# v1 in progress (2 paid, 15 s into the 3rd 30 s interval): keep paid, rebase onto the 25 s grid.
+	_assert_true(game.apply_snapshot(_reclaim_snapshot(game, {"version": 1, "elapsed": 75.0, "paid": 2})), "a mid v1 save loads")
+	_assert_equal(game.reclaim_paid, 2, "v1 mid: paid kept")
+	_assert_true(absf(game.reclaim_elapsed - 62.5) < 0.001, "v1 mid: 50 + 15 x 25/30 = 62.5 s")
+	_assert_true(absf(game.reclaim_seconds_to_next() - 12.5) < 0.001, "v1 mid: next in 12.5 s")
+	_assert_equal(game.create_snapshot().get(VaultGame.RECLAIM_KEY), {"version": 2, "elapsed": 62.5, "paid": 2}, "v1 mid re-saves as v2")
+	game.food_system.salvage = 0
+	game._advance_reclamation(12.4)
+	_assert_equal(game.food_system.salvage, 0, "v1 mid: nothing before the rebased 75 s")
+	game._advance_reclamation(0.1)
+	_assert_equal(game.food_system.salvage, 18, "v1 mid: +18 at 75 s")
+	game._advance_reclamation(1000.0)
+	_assert_equal(game.reclaim_paid, 8, "v1 mid: continues to 8 deliveries")
+	_assert_equal(game.food_system.salvage, 108, "v1 mid: 6 more deliveries after load (108)")
+	# v2 loads unchanged (no rebase), mid and complete.
+	_assert_true(game.apply_snapshot(_reclaim_snapshot(game, {"version": 2, "elapsed": 62.5, "paid": 2})), "a mid v2 save loads")
+	_assert_equal(game.reclaim_paid, 2, "v2 mid: paid unchanged")
+	_assert_true(absf(game.reclaim_elapsed - 62.5) < 0.001, "v2 mid: elapsed unchanged")
+	_assert_true(game.apply_snapshot(_reclaim_snapshot(game, {"version": 2, "elapsed": 200.0, "paid": 8})), "a complete v2 save loads")
+	_assert_equal(game.reclaim_seconds_to_next(), -1.0, "v2 complete: no next delivery")
+	# Validator: v1 allows paid 0..6, v2 allows 0..8.
+	_assert_true(game.apply_snapshot(_reclaim_snapshot(game, {"version": 1, "elapsed": 0.0, "paid": 0})), "v1 paid 0 accepted")
+	_assert_true(absf(game.reclaim_elapsed) < 0.001, "v1 at 0 s stays at 0 s")
+	_assert_false(game.apply_snapshot(_reclaim_snapshot(game, {"version": 1, "elapsed": 200.0, "paid": 7})), "v1 paid 7 rejected")
+	_assert_false(game.apply_snapshot(_reclaim_snapshot(game, {"version": 3, "elapsed": 1.0, "paid": 0})), "version 3 rejected")
 	_dispose(game)
 
 

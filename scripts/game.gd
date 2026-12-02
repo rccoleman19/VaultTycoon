@@ -222,7 +222,12 @@ const IDLE_START_AIR_CELL := Vector2i(24, 12)
 const IDLE_START_BUNK_CELLS := [Vector2i(28, 12), Vector2i(25, 12), Vector2i(28, 13), Vector2i(25, 13), Vector2i(27, 13), Vector2i(26, 13)]
 const IDLE_START_BUNK_TARGET := 4
 const IDLE_START_PREFS_SECTION := "idle_start"
-const RECLAIM_VERSION := 1
+# Version 2 = the 25 s x 8 schedule. Version 1 saves (30 s x 6, before timing-headroom) still load:
+# _rebase_v1_reclamation maps them onto the new grid so a finished v1 wing is not paid again.
+const RECLAIM_VERSION := 2
+const RECLAIM_VERSION_V1 := 1
+const RECLAIM_V1_INTERVAL := 30.0
+const RECLAIM_V1_DELIVERIES := 6
 const RECLAIM_START_SALVAGE := 18
 const RECLAIM_DELIVERY := 18
 const RECLAIM_INTERVAL := 25.0
@@ -832,11 +837,22 @@ func _reset_reclamation() -> void:
 	reclaim_paid = 0
 
 
+# A v1 save counted 30 s x 6. Complete -> complete under 25 s x 8 (no extra payouts); in progress ->
+# keep the deliveries paid and scale the time into the current interval onto the 25 s grid.
+func _rebase_v1_reclamation() -> void:
+	if reclaim_paid >= RECLAIM_V1_DELIVERIES:
+		reclaim_paid = RECLAIM_DELIVERIES
+		reclaim_elapsed = maxf(reclaim_elapsed, float(RECLAIM_DELIVERIES) * RECLAIM_INTERVAL)
+		return
+	var into := clampf(reclaim_elapsed - float(reclaim_paid) * RECLAIM_V1_INTERVAL, 0.0, RECLAIM_V1_INTERVAL)
+	reclaim_elapsed = float(reclaim_paid) * RECLAIM_INTERVAL + into * RECLAIM_INTERVAL / RECLAIM_V1_INTERVAL
+
+
 func can_start_reclamation() -> bool:
 	return not ended and breach_system.is_sealed() and not reclaim_active
 
 
-# One explicit choice: +18 salvage now, then +18 every 30 s of simulation, 6 times (126 in all).
+# One explicit choice: +18 salvage now, then +18 every 25 s of simulation, 8 times (162 in all).
 func start_reclamation() -> bool:
 	if not can_start_reclamation():
 		return false
@@ -1331,6 +1347,8 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 		reclaim_active = true
 		reclaim_elapsed = float(snapshot[RECLAIM_KEY].elapsed)
 		reclaim_paid = int(snapshot[RECLAIM_KEY].paid)
+		if int(snapshot[RECLAIM_KEY].version) == RECLAIM_VERSION_V1:
+			_rebase_v1_reclamation()
 	idle_start_stage = int(snapshot[IDLE_START_KEY].stage) if snapshot.has(IDLE_START_KEY) else 0
 	_reset_keep_running()
 	_reset_cook_auto()
@@ -1638,9 +1656,10 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			living_residents += 1
 	if snapshot.has(RECLAIM_KEY):
 		var reclaim: Variant = snapshot[RECLAIM_KEY]
-		if not reclaim is Dictionary or not _is_integer_in_range(reclaim.get("version"), RECLAIM_VERSION, RECLAIM_VERSION):
+		if not reclaim is Dictionary or not _is_integer_in_range(reclaim.get("version"), RECLAIM_VERSION_V1, RECLAIM_VERSION):
 			return false
-		if not _is_integer_in_range(reclaim.get("paid"), 0, RECLAIM_DELIVERIES):
+		var max_paid := RECLAIM_V1_DELIVERIES if int(reclaim.version) == RECLAIM_VERSION_V1 else RECLAIM_DELIVERIES
+		if not _is_integer_in_range(reclaim.get("paid"), 0, max_paid):
 			return false
 		var elapsed: Variant = reclaim.get("elapsed")
 		if typeof(elapsed) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(elapsed)) or float(elapsed) < 0.0:
@@ -3100,7 +3119,7 @@ func _cook_auto_cost(kinds: Array[int]) -> int:
 
 
 # After the seal, when the step is gated only by salvage, the Cook starts reclamation (free:
-# +18 now and +18 every 30 s) rather than leave the crew starving with an unreachable Grow Tray.
+# +18 now and +18 every 25 s) rather than leave the crew starving with an unreachable Grow Tray.
 func _cook_auto_wants_reclamation() -> bool:
 	var kinds := _cook_auto_needed()
 	return not kinds.is_empty() and breach_system.is_sealed() and can_start_reclamation()
