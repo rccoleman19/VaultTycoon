@@ -208,7 +208,7 @@ func _walk_next(game: VaultGame) -> Dictionary:
 		_assert_equal(str(displayed.get("tool", "")), "select", "salvage advice preserves Select during the nonacting ledger walk")
 		if action == "reclaim":
 			_assert_true("YOU begin reclamation · +18 · THEY fund the " in text, "walk sees the new reclamation funding text")
-			_assert_true("Reclamation: +18 salvage now, +18 every 30 s, 6 times" in str(displayed.get("help", "")), "walk reclamation advice explains its finite deliveries")
+			_assert_true("Reclamation: +18 salvage now, +18 every 25 s, 8 times" in str(displayed.get("help", "")), "walk reclamation advice explains its finite deliveries")
 		else:
 			_assert_true(text.begins_with("Next: YOU spend ") and (": build " in text or ": fit " in text), "walk sees the new spend action")
 	_assert_false(game.reclaim_active, "ignoring salvage advice never starts reclamation")

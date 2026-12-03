@@ -28,6 +28,12 @@ var _displayed_next_step: Dictionary = {}
 # Display-only steadiness for Next (QA playtest 2 #2, #3): the shown step, when it
 # was first shown (sim s), and the step held while the PRESSURE SURGE modal is up.
 const NEXT_STARVING_HOLD_S := 4.0
+# A shown tired-crew bunk shortage clears only once free bunks cover every awake
+# resident at or below this rest, not just those at the 28 sleep threshold. When
+# the one tired resident takes the last bunk, the next one (rest falling ~0.85/s)
+# still has no bed, so the shortage is real; Next must not flash another build in
+# between (05 s4242 engaged: bunks -> Grow -> Air -> bunks in 14 s).
+const BUNK_SHORT_RELEASE_REST := 40.0
 var _next_shown_step: Dictionary = {}
 var _next_shown_since := -1.0
 var _next_surge_step: Dictionary = {}
@@ -38,6 +44,8 @@ var _food_forecast_latched := false
 const OPENING_BUNKS := 1
 var _next_bunk_text := ""
 var _next_bunk_help := ""
+# True while Next shows the tired-crew "place bunks" step (see BUNK_SHORT_RELEASE_REST).
+var _next_bunk_short := false
 var _food_forecast_since := 0.0
 
 var game: VaultGame
@@ -1118,6 +1126,25 @@ func _build_breach_warning() -> void:
 	)
 	buttons.add_child(breach_resume_button)
 	breach_warning_panel.visible = false
+
+
+# Presentation only: new_game() puts the wing's real Next text on the label at
+# once, so the build-time placeholder is never shown until the first refresh().
+# It reads the same selection, then restores every Next latch to the fresh-wing
+# state new_game() left (clear_survival_tips) and samples no idle crew, so the
+# first refresh() computes exactly what it did before.
+func sync_next_label() -> void:
+	if game == null or objective_label == null or game.ended or game.keep_running:
+		return
+	var mood_latched := _next_mood_tip_latched
+	var mood_owner := _next_mood_tip_owner_id
+	var forecast_since := _food_forecast_since
+	var step := _steady_next_step(_primary_next_step())
+	objective_label.text = _with_air_countdown(str(step.get("text", "NEXT // Survive")))
+	clear_survival_tips()
+	_next_mood_tip_latched = mood_latched
+	_next_mood_tip_owner_id = mood_owner
+	_food_forecast_since = forecast_since
 
 
 func refresh() -> void:
@@ -2754,6 +2781,7 @@ func _salvage_next_step(step: Dictionary) -> Dictionary:
 	if step.is_empty() or game.ended:
 		_next_reclamation_kind = -1
 		_next_bunk_text = ""
+		_next_bunk_short = false
 		_next_hold_signature.clear()
 		_next_hold_step.clear()
 		_next_hold_since = -1.0
@@ -2835,6 +2863,7 @@ func _bunk_step_states_count(step: Dictionary) -> bool:
 
 
 func _stabilize_bunk_step(step: Dictionary) -> Dictionary:
+	_next_bunk_short = _is_bunk_place_step(step) and bool(step.get("bunk_short", false))
 	if not _is_bunk_place_step(step):
 		_next_bunk_text = ""
 		_next_bunk_help = ""
@@ -2979,7 +3008,7 @@ func _choose_salvage_next_step(step: Dictionary) -> Dictionary:
 		step["tool"] = "select"
 		step["action"] = "spend"
 		return step
-	var plan_sink := salvage_survival_sink(postseal_spendable) if idle else -1
+	var plan_sink := salvage_survival_sink(postseal_spendable) if (idle or (hold_day7 and target == null)) else -1
 	var day7_charge := false
 	if plan_sink < 0 and hold_day7:
 		plan_sink = _day7_hold_nudge_kind(postseal_spendable)
@@ -3143,6 +3172,7 @@ func _primary_next_step_chain(suppressed_builds: Dictionary) -> Dictionary:
 			"tool": "medical",
 		}
 	var residents_needing_bunks := 0
+	var residents_in_release_band := 0
 	var occupied_bunks: Dictionary = {}
 	for resident: VaultResident in game.residents:
 		if resident.sleeping and resident.bed_id >= 0:
@@ -3151,6 +3181,8 @@ func _primary_next_step_chain(suppressed_builds: Dictionary) -> Dictionary:
 			continue
 		elif resident.alive and not resident.drafted and (resident.needs.rest <= 28.0 or (resident.sleeping and resident.bed_id < 0)):
 			residents_needing_bunks += 1
+		elif resident.alive and not resident.drafted and resident.needs.rest <= BUNK_SHORT_RELEASE_REST:
+			residents_in_release_band += 1
 	var free_bunks := 0
 	var unfinished_bunks := 0
 	for building: VaultBuilding in game.buildings:
@@ -3169,6 +3201,16 @@ func _primary_next_step_chain(suppressed_builds: Dictionary) -> Dictionary:
 			"text": "Next: YOU place bunks · THEY craft",
 			"help": "Place bunks so tired undrafted crew have a bed.",
 			"tool": "bed",
+			"bunk_short": true,
+		}
+	# Release band: the shown shortage stays while the next tired residents have
+	# no free or queued bunk. It never opens a shortage or changes the counts above.
+	if _next_bunk_short and residents_needing_bunks + residents_in_release_band > free_bunks + unfinished_bunks and not suppressed_builds.has(VaultBuilding.Kind.BED):
+		return {
+			"text": "Next: YOU place bunks · THEY craft",
+			"help": "Place bunks so tired undrafted crew have a bed.",
+			"tool": "bed",
+			"bunk_short": true,
 		}
 	if critical_resident and game.food_system.meals < game.get_alive_count() and game.get_powered_building_count(VaultBuilding.Kind.KITCHEN) >= 1:
 		var meal_step := _meal_recovery_step()
@@ -4584,6 +4626,7 @@ func clear_survival_tips() -> void:
 	_food_forecast_latched = false
 	_next_bunk_text = ""
 	_next_bunk_help = ""
+	_next_bunk_short = false
 	_survival_tips.clear()
 	_survival_tip_details.clear()
 	_survival_tip_sample_left = 0.0

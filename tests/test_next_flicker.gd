@@ -28,6 +28,8 @@ func _run() -> void:
 	_run_case("D12 the unnamed tip always states the action with YOU and THEY", _test_unnamed_tip_shape)
 	_run_case("D10 place 1 bunk, place 2 bunks and place bunks are one stable step", _test_bunk_text_stable)
 	_run_case("D11 the food-worker Rec blocker waits out the Next hold of a bunk step", _test_rec_blocker_hold)
+	_run_case("F1 a new wing shows its real Next before the first refresh", _test_new_wing_first_next)
+	_run_case("F2 a shown bunk shortage holds while the next tired resident has no bunk", _test_bunk_short_release)
 	print("NEXT FLICKER TESTS: %d cases, %d assertions, %d failures" % [_case_count, _assertion_count, _failure_count])
 	quit(1 if _failure_count else 0)
 
@@ -120,10 +122,12 @@ func _test_idle_window() -> void:
 		_next(game)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 repeated getters are idempotent at the beginning of an idle interval")
 	_advance_clock(game, 1.0)
-	_assert_no_salvage_action(game, "T1 one second between jobs never triggers a salvage action")
+	# Hold Day 7 promotes the affordable sink without the 3 s idle wait; the
+	# window itself is still measured by _has_idle_crew below.
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 names the Rec spend after one second")
 	_advance_clock(game, 1.9)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 2.9 seconds does not meet the sustained window")
-	_assert_no_salvage_action(game, "T1 2.9 second idle keeps the underlying Next")
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 still names the Rec spend at 2.9 seconds")
 	_advance_clock(game, 0.1)
 	_assert_true(game.player_orders._has_idle_crew(), "T1 exactly 3.0 sim seconds qualifies as sustained idle")
 	_assert_equal(_text(game), SPEND_REC, "T1 sustained idle permits the affordable spend nudge")
@@ -173,7 +177,7 @@ func _test_idle_window() -> void:
 	_assert_true(game.apply_snapshot(snapshot), "T1 the real snapshot loader accepts the same-clock fixture")
 	game.player_orders.refresh()
 	_assert_false(game.player_orders._has_idle_crew(), "T1 loading at the same sim time resets the old residents' idle intervals")
-	_assert_no_salvage_action(game, "T1 loading clears the old held presentation")
+	_assert_equal(_text(game), SPEND_REC, "T1 hold Day 7 still names the Rec spend after load resets the idle window")
 	_advance_clock(game, 2.9)
 	_assert_false(game.player_orders._has_idle_crew(), "T1 loaded residents need a fresh complete idle window")
 	_advance_clock(game, 0.1)
@@ -204,7 +208,7 @@ func _test_hold() -> void:
 	_advance_clock(game, 0.9)
 	_assert_equal(_text(game), held, "T2 a held presentation persists at 1.9 seconds despite stable busy input")
 	_advance_clock(game, 0.1)
-	_assert_true("YOU spend" not in _text(game), "T2 stable busy input takes effect after the 2.0 second hold expires")
+	_assert_equal(_text(game), SPEND_REC, "T2 after the 2.0 second hold expires, hold Day 7 still names the Rec spend")
 	# Establish a fresh positive hold, then create an actual CRITICAL resident.
 	game.residents[0].state = "Idle"
 	game.player_orders.refresh()
@@ -927,4 +931,74 @@ func _test_unnamed_tip_shape() -> void:
 			_assert_unnamed_tip_shape(shaped, "D12 " + str(sample.text))
 		_assert_equal(orders._unnamed_food_text(samples[0].duplicate(true)), "Next: food runway short · YOU place a Nutrient Station · THEY cook", "D12 a well-formed step keeps its own action")
 		_assert_equal(orders._unnamed_food_text(samples[3].duplicate(true)), "Next: food runway short · YOU keep Cook + Haul on · THEY feed crew where possible", "D12 the too-late step gets the standing action")
+	_dispose(game)
+
+
+# Flicker slice 2. The engaged clip counted the build-time placeholder for one
+# frame because new_game() left it up until the next refresh().
+const BUILD_PLACEHOLDER := "Next: YOU designate · THEY auto-work"
+
+
+func _test_new_wing_first_next() -> void:
+	for level: int in [3, 5]:
+		var game := _spawn_game()
+		game.new_game(false, 4242, level)
+		var orders := game.player_orders
+		var first := orders.objective_label.text
+		_assert_true(first != BUILD_PLACEHOLDER, "F1 %02d new_game replaces the build placeholder" % level)
+		_assert_true(first.begins_with("Next: "), "F1 %02d the first text is a Next step" % level)
+		# Presentation only: no idle-crew sample before refresh() owns that clock.
+		_assert_true(orders._idle_crew_since.is_empty(), "F1 %02d new_game samples no idle crew" % level)
+		# And leaves every Next hold exactly as a fresh wing has it, so the first refresh()
+		# chooses and holds its step as before.
+		_assert_true(orders._next_hold_since < 0.0 and orders._next_shown_since < 0.0 and orders._next_hold_signature.is_empty() and orders._next_shown_step.is_empty(), "F1 %02d new_game leaves no Next hold or shown-step latch" % level)
+		orders.refresh()
+		_assert_equal(orders.objective_label.text, first, "F1 %02d the first refresh at the same sim time keeps that text" % level)
+		_dispose(game)
+
+
+const BUNKS_SHORT := "Next: YOU place bunks · THEY craft"
+
+
+func _bunk_text(game: VaultGame, seconds := 3.0) -> String:
+	_advance_clock(game, seconds)
+	return game.player_orders.objective_label.text
+
+
+func _test_bunk_short_release() -> void:
+	var game := _wing(5, true, false)
+	var bunk := _add_completed_building(game, VaultBuilding.Kind.BED, Vector2i(20, 12))
+	game.power_grid.recalculate(game.buildings)
+	var ari: VaultResident = game.residents[0]
+	var bo: VaultResident = game.residents[1]
+	var cyra: VaultResident = game.residents[2]
+	ari.sleeping = true
+	ari.bed_id = bunk.building_id
+	ari.needs.rest = 70.0
+	bo.needs.rest = 25.0
+	game.player_orders.clear_survival_tips()
+	_assert_equal(_bunk_text(game, 0.0), BUNKS_SHORT, "F2 one bunk, one sleeper and a rest-25 resident: place bunks")
+	# Ari wakes and Bo takes the only bunk; Cyra (rest 34, falling) has no bed next.
+	ari.sleeping = false
+	ari.bed_id = -1
+	ari.needs.rest = 86.0
+	bo.sleeping = true
+	bo.bed_id = bunk.building_id
+	cyra.needs.rest = 34.0
+	_assert_equal(_bunk_text(game), BUNKS_SHORT, "F2 the shortage stays while Cyra at rest 34 has no bunk")
+	cyra.needs.rest = 40.0
+	_assert_equal(_bunk_text(game), BUNKS_SHORT, "F2 rest 40 is still inside the release band")
+	cyra.needs.rest = 41.0
+	_assert_true(_bunk_text(game) != BUNKS_SHORT, "F2 the shortage clears once every awake resident is above rest 40")
+	# The band is release only: a rest-34 resident does not open a shortage.
+	cyra.needs.rest = 34.0
+	_assert_true(_bunk_text(game) != BUNKS_SHORT, "F2 rest 34 alone does not open a bunk shortage")
+	# A free bunk also clears a shown shortage.
+	cyra.needs.rest = 25.0
+	_assert_equal(_bunk_text(game), BUNKS_SHORT, "F2 rest 25 reopens the shortage")
+	cyra.needs.rest = 34.0
+	_assert_equal(_bunk_text(game), BUNKS_SHORT, "F2 and it holds at rest 34")
+	_add_completed_building(game, VaultBuilding.Kind.BED, Vector2i(21, 12))
+	game.power_grid.recalculate(game.buildings)
+	_assert_true(_bunk_text(game) != BUNKS_SHORT, "F2 a free bunk for Cyra clears the shortage")
 	_dispose(game)

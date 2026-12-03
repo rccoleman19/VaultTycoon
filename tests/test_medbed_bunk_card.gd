@@ -6,7 +6,7 @@ extends "res://tests/test_sidebar_reach.gd"
 # (b) a long build-mode help line widened the bottom rail under the right panel and
 #     hid the resident card's FOOD/REST bars: the rail must stay left of the panel.
 
-const LONG_HELP := "Designate AIR $14 and keep it powered (3). Craft auto-builds the blueprint.\nReclamation: +18 salvage now, +18 every 30 s, 6 times Select a living resident, then [R] to draft/undraft. Right-click: drafted = move; undrafted = force-context job."
+const LONG_HELP := "Designate AIR $14 and keep it powered (3). Craft auto-builds the blueprint.\nReclamation: +18 salvage now, +18 every 25 s, 8 times Select a living resident, then [R] to draft/undraft. Right-click: drafted = move; undrafted = force-context job."
 
 
 func _run() -> void:
