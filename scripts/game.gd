@@ -458,6 +458,7 @@ func new_game(show_tutorial := false, start_seed := LEGACY_WING_SEED, start_subl
 		breach_system.phase == BreachSystem.Phase.WARNING and not breach_system.warning_acknowledged
 	)
 	player_orders.hide_outcome()
+	player_orders.sync_next_label()
 	game_started.emit()
 
 
