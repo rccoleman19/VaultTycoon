@@ -93,7 +93,7 @@ func _test_short_tip() -> void:
 	var game := _air_game()
 	var air := game.get_building_at(AIR_CELL)
 	game.food_system.salvage = 0
-	_assert_step(game, RECLAIM_AIR, "select", _fund_help(14) + "\nReclamation: +18 salvage now, +18 every 30 s, 6 times")
+	_assert_step(game, RECLAIM_AIR, "select", _fund_help(14) + "\nReclamation: +18 salvage now, +18 every 25 s, 8 times")
 	game.active_tool = "select"
 	game.player_orders.refresh()
 	_assert_equal(game.player_orders.objective_label.text, RECLAIM_AIR, "HUD shows the Air reclamation lead")

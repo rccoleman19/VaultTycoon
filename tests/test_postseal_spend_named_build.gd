@@ -19,6 +19,7 @@ func _run() -> void:
 	_run_case("Food card: a non-urgent spend food build stays aligned with Next and Spend", _test_food_card)
 	_run_case("Negatives: urgent, pre-seal, unaffordable, keep-running, bunks, Med Bed, hold-Air", _test_negatives)
 	_run_case("Hold Day 7, Mk II, crew busy: Next and Spend name the fit without an idle wait", _test_hold_day7_mk2_busy)
+	_run_case("Hold Day 7, affordable Grow Tray sink, crew busy: Next names the spend without an idle wait", _test_hold_day7_sink_busy)
 	_run_case("Hold Day 7, Mk II short: spendable 17 keeps the designate hold", _test_hold_day7_mk2_short)
 	_run_case("Hold Day 7, power-blocked Charge, crew busy, raw 0: Next and Spend name Charge", _test_hold_day7_charge_busy)
 	_run_case("Hold Day 7, Charge unaffordable: spendable 17 keeps the designate hold", _test_hold_day7_charge_short)
@@ -681,6 +682,33 @@ func _test_hold_day7_mk2_busy() -> void:
 	game.player_orders._on_fixture_upgrade_pressed()
 	_assert_equal(tray.upgrade_tier, VaultBuilding.UPGRADE_TIER_MAX, "a press fits the tray")
 	_assert_equal(game.food_system.salvage, 0, "the fit spent 18")
+	_dispose(game)
+
+
+
+func _test_hold_day7_sink_busy() -> void:
+	# After every Mk II fit is gone, an affordable salvage sink (second Grow Tray)
+	# must rewrite hold Day 7 without the 3 s idle-crew wait. This is the new
+	# promotion; the Mk II path is already covered by _test_hold_day7_mk2_busy.
+	var game := _hold_day7_game()
+	for building: VaultBuilding in game.buildings:
+		if building.can_take_upgrade():
+			building.upgrade_tier = VaultBuilding.UPGRADE_TIER_MAX
+	game.power_grid.recalculate(game.buildings)
+	game.food_system.raw_food = 0
+	game.food_system.salvage = 12
+	_assert_false(game.player_orders._has_idle_crew(), "pre: crew is not idle")
+	_assert_equal(game.player_orders._upgrade_offer_target(), null, "pre: no Mk II target remains")
+	_assert_equal(_count_kind(game, VaultBuilding.Kind.GROW_TRAY), 1, "pre: one Grow Tray")
+	_assert_true(game.player_orders._air_ready(), "pre: Air is ready so a second tray is the sink")
+	_assert_true(game.player_orders._planned_power_spare() >= int(VaultBuilding.POWER_DEMAND[VaultBuilding.Kind.GROW_TRAY]), "pre: spare covers a second tray (spare=%d)" % game.player_orders._planned_power_spare())
+	_assert_equal(game.player_orders.salvage_survival_sink(game.food_plan_spendable()), VaultBuilding.Kind.GROW_TRAY, "pre: the affordable sink is a second Grow Tray")
+	_assert_equal(game.food_plan_spendable(), 12, "pre: spendable covers the tray")
+	var text := _show(game)
+	_assert_false(game.player_orders._has_idle_crew(), "after refresh the crew is still not idle")
+	_assert_true("YOU spend 12: build Grow Tray" in text, "busy hold Day 7 names the Grow Tray spend (%s)" % text)
+	_assert_false("hold Day 7" in text, "busy hold Day 7 is rewritten (%s)" % text)
+	_assert_true("Grow Tray" in _spend_text(game), "Spend offers the Grow Tray (%s)" % _spend_text(game))
 	_dispose(game)
 
 

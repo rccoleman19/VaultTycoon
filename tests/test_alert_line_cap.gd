@@ -16,6 +16,7 @@ func _run() -> void:
 	await _frame_case("a second clause that needs a third line folds too", _test_line_budget)
 	await _frame_case("the theme font stays fixed through refresh and resize", _test_fixed_font)
 	await _frame_case("rendered separators stay between whole clauses across alert sets and widths", _test_separator_matrix)
+	await _frame_case("DETAILS rows are reused across refreshes and cleared when the shift ends", _test_details_rows_reused)
 	print("ALERT LINE CAP TESTS: %s — %d cases, %d assertions, %d failures" % [
 		"FAIL" if _failure_count else "PASS", _case_count, _assertion_count, _failure_count])
 	quit(1 if _failure_count else 0)
@@ -509,4 +510,35 @@ func _test_separator_matrix() -> void:
 	_assert_true(_same_line_separators - before_same_line >= 20, "matrix exercises many same-line clause separators")
 	print("SEPARATOR MATRIX: %d layouts, %d rendered wraps, %d same-line separators" % [
 		combinations, _separator_wraps - before_wraps, _same_line_separators - before_same_line])
+	_dispose(game)
+
+
+# zz_flicker03 (03 s8, a non-yielding refresh loop) aborted with rc 134 in
+# _refresh_alert_details: every refresh freed and re-created each DETAILS row, each new
+# Label queued deferred calls, and with no frame to flush them the 32 MB message queue
+# overflowed after ~46k refreshes. Rows must be reused while the folded set is unchanged.
+func _test_details_rows_reused() -> void:
+	var game := _busy()
+	var orders := game.player_orders
+	await _layout()
+	orders._refresh_alerts({})
+	_assert_true(orders.alert_hidden_count > 0, "busy fixture folds alerts into DETAILS")
+	var rows := orders.alert_more_label.get_children()
+	var text := orders.alert_more_label.text
+	_assert_equal(rows.size(), orders.alert_hidden_count, "one DETAILS row per folded alert")
+	for _index in 200:
+		orders._refresh_alerts({})
+	var alive := 0
+	for row: Node in rows:
+		if is_instance_valid(row):
+			alive += 1
+	_assert_equal(alive, rows.size(), "no DETAILS row is freed across 200 refreshes of the same alerts")
+	_assert_true(orders.alert_more_label.get_children() == rows, "DETAILS keeps the same row nodes in order")
+	_assert_equal(orders.alert_more_label.text, text, "DETAILS text is unchanged")
+	game.outcome = "death"
+	game.ended = true
+	orders._refresh_alerts({})
+	_assert_equal(orders.alert_more_label.get_child_count(), 0, "an ended shift clears the DETAILS rows")
+	_assert_equal(orders.alert_hidden_count, 0, "an ended shift folds nothing")
+	_assert_true(not orders.alert_more_label.visible, "an ended shift hides the DETAILS alert list")
 	_dispose(game)
