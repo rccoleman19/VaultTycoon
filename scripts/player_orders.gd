@@ -3681,8 +3681,10 @@ func _refresh_alerts(step: Dictionary) -> void:
 	all_alerts.clear()
 	alert_list.clear()
 	alert_hidden_count = 0
-	_refresh_alert_details()
+	# DETAILS rows are rebuilt by the final fit below, reusing the existing Labels; clearing
+	# them here freed and re-created every row on each refresh (zz_flicker03 queue overflow).
 	if game.ended:
+		_refresh_alert_details()
 		# The outcome panel is up and the shift is over: one outcome line, no live advice.
 		var won := game.outcome == "win"
 		alert_label.text = "SHIFT ENDED · %s" % ("SEAL STABILIZED" if won else "WING LOST")
