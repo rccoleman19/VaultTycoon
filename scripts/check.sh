@@ -58,6 +58,10 @@ run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd
 run_godot_check milestones-game --script res://tests/test_milestones_game.gd
 run_godot_check milestones-save --script res://tests/test_milestones_save.gd
 run_godot_check milestones-ui --script res://tests/test_milestones_ui.gd
+run_godot_check vault-away --script res://tests/test_vault_away.gd
+run_godot_check away-game --script res://tests/test_away_game.gd
+run_godot_check away-save --script res://tests/test_away_save.gd
+run_godot_check away-ui --script res://tests/test_away_ui.gd
 run_godot_check kr-wellbeing --script res://tests/test_kr_wellbeing.gd
 run_godot_check sidebar-reach --script res://tests/test_sidebar_reach.gd
 run_godot_check bed-alert --script res://tests/test_bed_alert.gd
