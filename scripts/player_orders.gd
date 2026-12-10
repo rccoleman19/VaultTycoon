@@ -5642,7 +5642,7 @@ func _salvage_survival_candidates() -> Array[int]:
 		candidates.append(VaultBuilding.Kind.GENERATOR)
 	if food_crisis and _count_kind(VaultBuilding.Kind.KITCHEN) == 0:
 		candidates.append(VaultBuilding.Kind.KITCHEN)
-	if food_crisis and game.food_system.raw_food >= NUDGE_RAW_PILE and _count_kind(VaultBuilding.Kind.KITCHEN) < 2:
+	if food_crisis and _raw_pile() >= NUDGE_RAW_PILE and _count_kind(VaultBuilding.Kind.KITCHEN) < 2:
 		candidates.append(VaultBuilding.Kind.KITCHEN)
 	if food_crisis and _count_kind(VaultBuilding.Kind.GROW_TRAY) < 2 and _air_ready():
 		if _planned_power_spare() < int(VaultBuilding.POWER_DEMAND[VaultBuilding.Kind.GROW_TRAY]):
@@ -5656,6 +5656,14 @@ func _salvage_survival_candidates() -> Array[int]:
 	if food_crisis and _count_kind(VaultBuilding.Kind.RECREATION_CONSOLE) == 0 and _next_named_build_kind(_food_work_blocker_step()) == VaultBuilding.Kind.RECREATION_CONSOLE:
 		candidates.append(VaultBuilding.Kind.RECREATION_CONSOLE)
 	return candidates
+
+
+# Raw the trays have produced that Cook has not used: stored plus hauled-but-not-delivered.
+# Stored raw alone dips by the load every time a hauler is mid-trip, so a pile Cook cannot keep up
+# with read short of NUDGE_RAW_PILE until one delivery happened to land on it (05 s8: 8 s after
+# the pile was there; 05 s1234: 1 s), and Next named the second Nutrient Station that much late.
+func _raw_pile() -> int:
+	return game.food_system.raw_food + game.job_system.get_pending_raw_food()
 
 
 func salvage_survival_sink(spendable: int) -> int:
@@ -5722,7 +5730,7 @@ func salvage_nudge_kind() -> int:
 	if game.annex_waiting_for_room() and game.annex_room_short() > 0:
 		return -1
 	var want := -1
-	if game.food_system.raw_food >= NUDGE_RAW_PILE and _count_kind(VaultBuilding.Kind.KITCHEN) < 2:
+	if _raw_pile() >= NUDGE_RAW_PILE and _count_kind(VaultBuilding.Kind.KITCHEN) < 2:
 		want = VaultBuilding.Kind.KITCHEN
 	elif _count_kind(VaultBuilding.Kind.RECREATION_CONSOLE) == 0:
 		want = VaultBuilding.Kind.RECREATION_CONSOLE
