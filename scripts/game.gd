@@ -248,6 +248,8 @@ var milestone_claimed_ids: Array[String] = []
 var milestone_anniversaries := 0
 # Claim feedback is transient; the save records only earned ids and anniversaries.
 var milestone_last_claim_text := ""
+# Runtime only (never saved): the last claim came after its nominal day, e.g. DAY 20 on Day 23.
+var milestone_last_claim_late := false
 var milestone_banner_left := 0.0
 var _milestone_status: Dictionary = {}
 # Annex (north star slice 2): one keep-running project fed with meals above a reserve plus salvage.
@@ -407,6 +409,8 @@ func start_away_catchup(ticks: int, away_seconds := 0) -> bool:
 	user_paused = true
 	_simulation_accumulator = 0.0
 	_dragging_camera = false
+	# The boot wing is still drawn under the card until a frame syncs; show the loaded vault from the first slice.
+	_sync_3d_play_view(true)
 	milestone_claimed.connect(_on_away_milestone_claimed)
 	away_progress.emit(0, int(_away_report.credited_ticks), keep_running_day())
 	if _away_check_stop():
@@ -3062,6 +3066,7 @@ func _reset_keep_running() -> void:
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
+	milestone_last_claim_late = false
 	milestone_banner_left = 0.0
 	_refresh_milestone_status()
 	_apply_recreation_seek()
@@ -3100,6 +3105,7 @@ func _advance_milestones(feast_fired: bool) -> void:
 		if not id.is_empty():
 			reward = VaultMilestones.reward_for(id, milestone_anniversaries)
 			milestone_last_claim_text = VaultMilestones.claim_text(id, milestone_anniversaries)
+			milestone_last_claim_late = VaultMilestones.is_late(id, milestone_anniversaries, keep_running_day())
 			if id == VaultMilestones.ANNIVERSARY:
 				milestone_anniversaries += 1
 			else:

@@ -120,6 +120,19 @@ static func next_text(id: String, snapshot: Dictionary, feast_threshold: int) ->
 	return ""
 
 
+# The day a dated goal is due: DAY N's threshold or the ANNIVERSARY's day; 0 for undated goals.
+static func nominal_day(id: String, anniversary_index := 0) -> int:
+	if id == ANNIVERSARY:
+		return anniversary_day(anniversary_index)
+	return int(DAY_THRESHOLDS.get(id, 0))
+
+
+# A dated goal claimed on a later rollover than its own day (a late Annex, or one claim per rollover).
+static func is_late(id: String, anniversary_index: int, claim_day: int) -> bool:
+	var due := nominal_day(id, anniversary_index)
+	return due > 0 and claim_day > due
+
+
 static func claim_text(id: String, anniversary_index: int) -> String:
 	if id == ANNIVERSARY:
 		return "MILESTONE · ANNIVERSARY · DAY %d · +25 salvage" % anniversary_day(anniversary_index)
