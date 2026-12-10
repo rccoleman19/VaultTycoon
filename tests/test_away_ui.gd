@@ -110,6 +110,13 @@ func _visible_lines(orders: PlayerOrders) -> Array[String]:
 	return texts
 
 
+func _summary_texts(orders: PlayerOrders, report: Dictionary) -> Array[String]:
+	var texts: Array[String] = []
+	for pair: Array in orders.away_summary(report):
+		texts.append(str(pair[0]))
+	return texts
+
+
 func _width(control: Control, text: String) -> float:
 	return control.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, control.get_theme_font_size("font_size")).x
 
@@ -197,11 +204,12 @@ func _test_replay_flow() -> void:
 	_assert_equal(reports.size(), 1, "the replay finishes once")
 	await _layout()
 	_assert_true(_card_open(orders), "the summary stays open after the replay")
-	_assert_equal(orders.away_title.text, "WELCOME BACK · away 18m", "the summary title shows the absence")
+	_assert_equal(orders.away_title.text, "WELCOME BACK", "the summary title welcomes the player back")
+	_assert_equal(orders.away_subtitle.text, "You were away 18m", "the subtitle under it shows the absence")
 	_assert_false(orders.away_bar.visible or orders.away_day_label.visible, "the progress widgets hide in the summary")
 	_assert_true(orders.away_button_row.visible, "both buttons show in the summary")
 	if reports.size() == 1:
-		_assert_equal(_visible_lines(orders), VaultAway.summary_lines(reports[0]), "the card shows exactly the report's summary lines")
+		_assert_equal(_visible_lines(orders), _summary_texts(orders, reports[0]), "the card shows exactly the report's summary lines")
 	for frame in 10:
 		orders.refresh()
 		await process_frame
@@ -271,13 +279,16 @@ func _test_fit() -> void:
 		orders._on_away_finished(report)
 		await _layout()
 		var lines := _visible_lines(orders)
-		_assert_equal(lines, VaultAway.summary_lines(report), "%s: the card shows every summary line" % shape[0])
+		_assert_equal(lines, _summary_texts(orders, report), "%s: the card shows every summary line" % shape[0])
 		_assert_true(lines.size() <= orders.away_lines.size(), "%s: the card has a label for every line" % shape[0])
 		_assert_true(_width(orders.away_title, orders.away_title.text) <= CONTENT_WIDTH, "%s: the title fits" % shape[0])
 		for line: Label in orders.away_lines:
 			if line.visible:
 				_assert_true(line.size.x <= CONTENT_WIDTH + 0.5, "%s: the line keeps the card width" % shape[0])
-				_assert_true(_width(line, line.text) <= CONTENT_WIDTH, "%s: '%s' fits" % [shape[0], line.text])
+				# The stop advice is fixed copy that may wrap to a second row; every other line stays on one.
+				var rows := 2 if line.text.ends_with("Check Next.") else 1
+				_assert_true(line.get_line_count() <= rows, "%s: '%s' fits in %d row(s)" % [shape[0], line.text, rows])
+				_assert_true(rows == 2 or _width(line, line.text) <= CONTENT_WIDTH, "%s: '%s' fits" % [shape[0], line.text])
 		var rect := orders.away_panel.get_global_rect()
 		_assert_true(view.encloses(rect), "%s: the card stays on the 1280x720 screen (%s)" % [shape[0], str(rect)])
 		_assert_true(rect.size.y <= 360.0, "%s: the card stays near 520x300 (%s)" % [shape[0], str(rect.size)])
@@ -301,6 +312,8 @@ func _test_tick_zero_stop() -> void:
 	_assert_equal(report.ran_ticks, 0, "trouble at tick zero runs nothing")
 	_assert_equal(report.stop, "mood", "the guard names the trouble")
 	_assert_true(_card_open(orders), "a credited load that stops at tick zero still shows the card")
-	_assert_true(_visible_lines(orders).has("The crew need you right now"), "the card shows the immediate stop line")
+	var stop_line := "%s ran low on mood (19) on Day %d. Your crew needs you. Check Next." % [game.residents[0].resident_name, game.keep_running_day()]
+	_assert_true(_visible_lines(orders).has(stop_line), "the card shows the immediate stop line")
+	_assert_equal(_visible_lines(orders).size(), 1, "a zero-day stop shows only the stop line")
 	orders.away_stay_button.pressed.emit()
 	_clean(game)

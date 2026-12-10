@@ -7,7 +7,12 @@ const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 const VaultAway := preload("res://scripts/vault_away.gd")
-const AWAY_CARD_LINES := 9
+const AWAY_CARD_LINES := 8
+const AWAY_CARD_WIDTH := 520.0
+# 520 less the 24 px side margins and the 3 px border.
+const AWAY_CONTENT_WIDTH := 466.0
+const AWAY_STEADY_TEXT := "The crew held the vault steady. Nothing changed."
+const AWAY_CAP_TEXT := "Time away beyond 3 h isn't counted."
 const AWAY_TICKS_PER_DAY := 400
 
 # Keep a plain-text view for alert clause/fold readers while rendering each row separately.
@@ -163,6 +168,7 @@ var _outcome_recap_row: HBoxContainer
 # Offline catch-up card: built once, every node reused for both states.
 var away_panel: PanelContainer
 var away_title: Label
+var away_subtitle: Label
 var away_bar: ProgressBar
 var away_day_label: Label
 var away_lines: Array[Label] = []
@@ -1194,6 +1200,8 @@ func refresh() -> void:
 	_refresh_power_detail()
 	pause_button.text = "RESUME" if game.user_paused else "PAUSE"
 	var active_help := game.status_message if game.status_message_left > 0.0 else game._tool_help(game.active_tool)
+	if game.status_message_left > 0.0 and game.status_message == game.milestone_last_claim_text and not game.status_message.is_empty():
+		active_help = milestone_claim_display(game.status_message, game.milestone_last_claim_late)
 	if step.is_empty() and not game.ended:
 		# The objective showed an outcome line; the help still follows Next.
 		step = _primary_next_step() if not game.keep_running else keep_running_next_step()
@@ -3731,11 +3739,13 @@ func _refresh_alerts(step: Dictionary) -> void:
 		if not game.oxygen_system.is_breathable():
 			victory_blockers.append("O2 >= 15%")
 		alerts.append("VICTORY PENDING · %s" % " + ".join(victory_blockers))
-	if game.keep_running and game.annex_welcome_left > 0.0 and game.annex_resident() != null:
-		alerts.append(ANNEX_TEXT.welcome % game.annex_resident().resident_name.to_upper())
+	# A claim leads the Eko welcome: the welcome folding into "+1 more" loses less than a claim would.
 	var milestone_notice := game.milestones_active() and game.milestone_banner_left > 0.0 and not outcome_panel.visible
 	if milestone_notice:
-		alerts.append(str(game.milestone_status().last_claim_text))
+		alerts.append(milestone_claim_display(str(game.milestone_status().last_claim_text), game.milestone_last_claim_late))
+	var welcome_notice := game.keep_running and game.annex_welcome_left > 0.0 and game.annex_resident() != null
+	if welcome_notice:
+		alerts.append(ANNEX_TEXT.welcome % game.annex_resident().resident_name.to_upper())
 	var air_tap := air_safe_tap_seconds()
 	if is_finite(air_tap) and air_tap > 0.0 and (game.oxygen_system.is_low() or air_early_warning()):
 		alerts.append("OXYGEN · " + _air_countdown_text(air_tap))
@@ -3845,7 +3855,7 @@ func _refresh_alerts(step: Dictionary) -> void:
 	var only_welcome := alerts.size() == 1 and game.keep_running and game.annex_welcome_left > 0.0 and alerts[0].begins_with("NEW CREW")
 	# A claim, including one beside the welcome, is informational too.
 	var only_milestone := milestone_notice and alerts.size() == 1
-	var welcome_and_milestone := milestone_notice and alerts.size() == 2 and alerts[0].begins_with("NEW CREW")
+	var welcome_and_milestone := milestone_notice and welcome_notice and alerts.size() == 2 and alerts[1].begins_with("NEW CREW")
 	var alert_color := Color("75d4b4") if alerts.is_empty() or only_welcome or only_milestone or welcome_and_milestone else Color("ef6860")
 	var cache_notice := game.supply_cache_alert()
 	if not cache_notice.is_empty():
@@ -4596,9 +4606,6 @@ func _build_away_card() -> void:
 	away_panel = PanelContainer.new()
 	away_panel.name = "AwayCard"
 	away_panel.set_anchors_preset(Control.PRESET_CENTER)
-	away_panel.position = Vector2(-260, -150)
-	away_panel.size = Vector2(520, 300)
-	away_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	away_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	away_panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), 3))
 	root.add_child(away_panel)
@@ -4606,16 +4613,22 @@ func _build_away_card() -> void:
 	for side in ["margin_left", "margin_right"]:
 		margin.add_theme_constant_override(side, 24)
 	for side in ["margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 16)
+		margin.add_theme_constant_override(side, 18)
 	away_panel.add_child(margin)
 	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation", 4)
+	content.add_theme_constant_override("separation", 6)
 	margin.add_child(content)
 	away_title = Label.new()
 	away_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	away_title.add_theme_font_size_override("font_size", 22)
+	away_title.add_theme_font_size_override("font_size", 24)
 	away_title.add_theme_color_override("font_color", Color("efc56b"))
 	content.add_child(away_title)
+	away_subtitle = Label.new()
+	away_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_subtitle.add_theme_font_size_override("font_size", 14)
+	away_subtitle.add_theme_color_override("font_color", Color("8faeb7"))
+	away_subtitle.visible = false
+	content.add_child(away_subtitle)
 	away_bar = ProgressBar.new()
 	away_bar.min_value = 0.0
 	away_bar.max_value = 1.0
@@ -4629,7 +4642,10 @@ func _build_away_card() -> void:
 	for index in AWAY_CARD_LINES:
 		var line := Label.new()
 		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		line.add_theme_font_size_override("font_size", 15)
+		# Long names or the stop advice wrap inside the card instead of widening it.
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.custom_minimum_size.x = AWAY_CONTENT_WIDTH
+		line.size.x = AWAY_CONTENT_WIDTH
 		line.visible = false
 		content.add_child(line)
 		away_lines.append(line)
@@ -4648,9 +4664,24 @@ func _build_away_card() -> void:
 	away_stay_button.pressed.connect(_close_away_card.bind(false))
 	away_button_row.add_child(away_stay_button)
 	away_panel.visible = false
+	# Wrapped lines settle their height after layout; keep the card hugging its content when they do.
+	away_panel.minimum_size_changed.connect(_fit_away_card)
+	_fit_away_card()
+
+
+# The card is as tall as its content (never a fixed 300 with an empty bottom), centred on screen.
+func _fit_away_card() -> void:
+	var minimum := away_panel.get_combined_minimum_size()
+	var width := maxf(AWAY_CARD_WIDTH, minimum.x)
+	var height := minimum.y
+	away_panel.offset_left = -width * 0.5
+	away_panel.offset_right = width * 0.5
+	away_panel.offset_top = -height * 0.5
+	away_panel.offset_bottom = height * 0.5
 
 
 func _show_away_card() -> void:
+	_fit_away_card()
 	away_panel.visible = true
 	_away_backdrop.visible = true
 
@@ -4663,6 +4694,7 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 		_away_start_day = day
 		_away_shown_day = -1
 		away_title.text = "CATCHING UP"
+		away_subtitle.visible = false
 		away_bar.visible = true
 		away_day_label.visible = true
 		for line: Label in away_lines:
@@ -4678,17 +4710,91 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 		away_day_label.text = "Day %d · %d of %d days" % [day, day - _away_start_day, ceili(float(total) / float(AWAY_TICKS_PER_DAY))]
 
 
+const AWAY_LINE_STYLES := {
+	"lead": [17, Color("e8eef0")],
+	"muted": [14, Color("8faeb7")],
+	"reward": [16, Color("75d4b4")],
+	"claims": [15, Color("efc56b")],
+	"body": [15, Color("c9d3d6")],
+	"stop": [15, Color("efa35a")],
+	"hint": [13, Color("8faeb7")],
+}
+
+
+# [text, style] pairs for the WELCOME BACK card, in order. Only lines that say something: no 0-day or +0 lines.
+func away_summary(report: Dictionary) -> Array:
+	var lines: Array = []
+	var days := int(report.get("day_to", 0)) - int(report.get("day_from", 0))
+	var stop := str(report.get("stop", ""))
+	if bool(report.get("rolled_back", false)) or (days <= 0 and stop.is_empty()):
+		lines.append([AWAY_STEADY_TEXT, "lead"])
+		return lines
+	if days > 0:
+		lines.append(["Your vault ran %d day%s while you were away" % [days, "" if days == 1 else "s"], "lead"])
+		lines.append(["Day %d → Day %d" % [int(report.day_from), int(report.day_to)], "muted"])
+		var gains: Array[String] = []
+		for pair: Array in [[int(report.get("meals_delta", 0)), "meals"], [int(report.get("salvage_delta", 0)), "salvage"]]:
+			if int(pair[0]) != 0:
+				gains.append("%s%d %s" % ["+" if int(pair[0]) > 0 else "", int(pair[0]), pair[1]])
+		if not gains.is_empty():
+			lines.append([" · ".join(gains), "reward"])
+		var claims: Array = report.get("claims", [])
+		if not claims.is_empty():
+			lines.append([away_claims_line(claims), "claims"])
+			# Only worth a line when the Annex trickle or haul makes the salvage line differ from the caches.
+			if int(report.get("claimed_salvage", 0)) != int(report.get("salvage_delta", 0)):
+				lines.append(["of which milestones +%d salvage" % int(report.claimed_salvage), "muted"])
+		if stop.is_empty():
+			if bool(report.get("all_steady", false)):
+				lines.append(["The crew are doing well", "body"])
+			else:
+				lines.append(["Lowest mood: %s %d" % [str(report.get("lowest_name", "")), int(report.get("lowest_mood", 0))], "body"])
+	if not stop.is_empty():
+		var day := int(report.get("day_to", 0))
+		if stop == "oxygen":
+			lines.append(["The air ran low on Day %d. Your crew needs you. Check Next." % day, "stop"])
+		else:
+			lines.append(["%s ran low on %s (%d) on Day %d. Your crew needs you. Check Next." % [str(report.get("stop_name", "")), stop, int(report.get("stop_value", 0)), day], "stop"])
+	if bool(report.get("capped", false)):
+		lines.append([AWAY_CAP_TEXT, "hint"])
+	return lines
+
+
+# Every claim on one line: up to three titles, fewer if they would wrap, the rest as "+K more".
+func away_claims_line(claims: Array) -> String:
+	var font := ThemeDB.fallback_font
+	var font_size := int(AWAY_LINE_STYLES.claims[0])
+	var text := ""
+	for shown in range(mini(3, claims.size()), 0, -1):
+		var parts: Array[String] = []
+		for index in shown:
+			parts.append("%s +%d" % [str(claims[index].title), int(claims[index].reward)])
+		if claims.size() > shown:
+			parts.append("+%d more" % (claims.size() - shown))
+		text = "MILESTONES  " + " · ".join(parts)
+		if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= AWAY_CONTENT_WIDTH:
+			break
+	return text
+
+
 func _on_away_finished(report: Dictionary) -> void:
 	if game == null or not game.keep_running:
 		return
-	away_title.text = "WELCOME BACK · away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
+	away_title.text = "WELCOME BACK"
+	away_subtitle.text = "You were away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
+	away_subtitle.visible = true
 	away_bar.visible = false
 	away_day_label.visible = false
-	var lines := VaultAway.summary_lines(report)
+	var lines := away_summary(report)
 	for index in away_lines.size():
 		var line := away_lines[index]
-		line.visible = index < lines.size()
-		line.text = lines[index] if index < lines.size() else ""
+		var shown := index < lines.size()
+		line.visible = shown
+		line.text = str(lines[index][0]) if shown else ""
+		if shown:
+			var style: Array = AWAY_LINE_STYLES[lines[index][1]]
+			line.add_theme_font_size_override("font_size", int(style[0]))
+			line.add_theme_color_override("font_color", style[1])
 	away_button_row.visible = true
 	_show_away_card()
 	away_resume_button.grab_focus()
@@ -6690,6 +6796,8 @@ func _refresh_annex() -> void:
 	annex_plus_button.disabled = game.annex_reserve >= VaultGame.ANNEX_RESERVE_MAX
 
 
+const MILESTONES_BODY_FONT_SIZE := 16
+const MILESTONES_BAR_HEIGHT := 10
 var milestones_card: VBoxContainer
 var milestones_header: Label
 var milestones_goal_label: Label
@@ -6706,19 +6814,28 @@ func _build_milestones_card(parent: Control) -> void:
 	milestones_card.add_theme_constant_override("separation", 2)
 	parent.add_child(milestones_card)
 	milestones_header = _milestones_label(13, Color("8faeb7"))
-	milestones_goal_label = _milestones_label(12, Color("efc56b"))
+	# The goal is the card's body: the HUD's default body size (16, like Next and the alert line).
+	milestones_goal_label = _milestones_label(MILESTONES_BODY_FONT_SIZE, Color("efc56b"))
 	milestones_progress = ProgressBar.new()
 	milestones_progress.min_value = 0.0
 	milestones_progress.max_value = 1.0
 	milestones_progress.step = 0.0
 	milestones_progress.show_percentage = false
-	milestones_progress.custom_minimum_size.y = 6
+	milestones_progress.custom_minimum_size.y = MILESTONES_BAR_HEIGHT
 	milestones_progress.modulate = Color("75d4b4")
 	milestones_card.add_child(milestones_progress)
-	milestones_last_claim_label = _milestones_label(12, Color("75d4b4"))
+	milestones_last_claim_label = _milestones_label(13, Color("75d4b4"))
 	milestones_last_claim_label.visible = false
-	milestones_perk_label = _milestones_label(12, Color("8faeb7"))
+	milestones_perk_label = _milestones_label(13, Color("8faeb7"))
 	milestones_perk_label.visible = false
+
+
+# "MILESTONE · DAY 20 · +20 salvage" gains "(late)" after its title when it was claimed after its day.
+func milestone_claim_display(text: String, late: bool) -> String:
+	var reward_at := text.rfind(" · +")
+	if not late or reward_at < 0:
+		return text
+	return text.substr(0, reward_at) + " (late)" + text.substr(reward_at)
 
 
 func _milestones_label(font_size: int, color: Color) -> Label:
@@ -6757,7 +6874,7 @@ func _refresh_milestones() -> void:
 		milestones_goal_label.text = str(status.goal_text)
 	if milestones_progress.value != progress:
 		milestones_progress.value = progress
-	var last_claim := str(status.last_claim_text)
+	var last_claim := milestone_claim_display(str(status.last_claim_text), game.milestone_last_claim_late)
 	if milestones_last_claim_label.text != last_claim:
 		milestones_last_claim_label.text = last_claim
 	if milestones_last_claim_label.visible != not last_claim.is_empty():
