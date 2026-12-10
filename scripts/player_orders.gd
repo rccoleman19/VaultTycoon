@@ -4681,8 +4681,11 @@ func continue_summary(snapshot: Dictionary) -> String:
 	parts.append("DAY %d" % continue_day(snapshot))
 	var ended := bool(snapshot.get("ended", false))
 	var outcome := str(snapshot.get("outcome", ""))
-	if outcome == "death":
+	# "loss" is the finished, lost wing; "death" is the recoverable recap with survivors.
+	if outcome == "loss":
 		parts.append("VAULT LOST")
+	elif outcome == "death":
+		parts.append("RESIDENT DIED")
 	elif snapshot.has(VaultGame.KEEP_RUNNING_KEY):
 		parts.append("KEEP RUNNING")
 	elif ended:
@@ -4715,11 +4718,12 @@ func _on_continue_pressed() -> void:
 		_focus_first_briefing_control(_briefing_is_opening)
 
 
-# A shift in progress or a keep-running vault would be replaced; a finished or lost one would not.
+# Any wing that is not finished would be replaced: a shift in progress, a keep-running vault, or a
+# death recap with survivors (ended stays false). A won or lost wing (ended) has nothing live left.
 func new_shift_needs_confirm() -> bool:
 	if not is_continue_offered():
 		return false
-	return not bool(_continue_snapshot.get("ended", false)) and str(_continue_snapshot.get("outcome", "")) == ""
+	return not bool(_continue_snapshot.get("ended", false))
 
 
 func _on_begin_pressed() -> void:

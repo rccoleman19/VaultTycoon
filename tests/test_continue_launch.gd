@@ -20,6 +20,7 @@ func _run() -> void:
 	await _frame_case("CONTINUE restores the same state as LOAD, away replay and WELCOME BACK included", _test_same_as_load)
 	await _frame_case("NEW SHIFT over a live save confirms; Cancel and ESC keep its bytes; Confirm starts fresh", _test_new_shift)
 	await _frame_case("a finished save offers CONTINUE without an away line and NEW SHIFT needs no confirm", _test_finished_save)
+	await _frame_case("a death recap with survivors confirms; a lost wing does not", _test_death_and_loss)
 	await _frame_case("invalid or unsupported saves offer no CONTINUE", _test_invalid)
 	await _frame_case("help opened mid-run and a replay's opening keep today's briefing", _test_not_launch)
 	_clear()
@@ -289,6 +290,37 @@ func _test_finished_save() -> void:
 	_assert_false(orders.is_new_shift_confirm_open(), "nothing live to replace: no confirm")
 	_assert_false(orders.is_briefing_open(), "NEW SHIFT starts at once")
 	_dispose(launch)
+	_clear()
+
+
+func _test_death_and_loss() -> void:
+	for entry: Array in [["death", "RESIDENT DIED", true], ["loss", "VAULT LOST", false]]:
+		_clear()
+		var game := _launch(T0)
+		game.begin_shift()
+		game.step_simulation(1.0)
+		# Real starvation: one resident for the recap, every resident for the lost wing.
+		for resident: VaultResident in (game.residents.slice(0, 1) if entry[0] == "death" else game.residents.duplicate()):
+			resident.needs.food = 0.0
+			resident.needs.rest = 100.0
+			resident.needs.mood = 100.0
+			resident.needs.health = 0.2
+			resident.advance_needs(VaultGame.SIMULATION_TICK / DayCycle.SECONDS_PER_DAY, true, false)
+		game.step_simulation(VaultGame.SIMULATION_TICK)
+		_assert_equal(game.outcome, entry[0], "fixture reaches %s" % entry[0])
+		_assert_true(game.save_game(false), "%s saves" % entry[0])
+		_assert_false(game.peek_save().is_empty(), "%s: LOAD's checks accept the save" % entry[0])
+		_dispose(game)
+		var launch := _launch(T0 + AWAY)
+		await _layout()
+		var orders := launch.player_orders
+		_assert_true(orders.briefing_continue_button.visible, "%s: LOAD accepts it, so CONTINUE is offered" % entry[0])
+		_assert_true(orders.briefing_continue_label.text.ends_with(" · " + str(entry[1])), "%s: summary reads %s (%s)" % [entry[0], entry[1], orders.briefing_continue_label.text])
+		orders.briefing_begin_button.pressed.emit()
+		await _layout()
+		_assert_equal(orders.is_new_shift_confirm_open(), entry[2], "%s: confirm %s" % [entry[0], "asked" if entry[2] else "skipped"])
+		_assert_equal(orders.is_briefing_open(), entry[2], "%s: the briefing %s" % [entry[0], "waits on the confirm" if entry[2] else "closes at once"])
+		_dispose(launch)
 	_clear()
 
 
