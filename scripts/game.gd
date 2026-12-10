@@ -4,7 +4,9 @@ extends Node2D
 signal game_started
 signal game_won(survivors: int)
 signal game_lost
+signal milestone_claimed(id: String, reward: int)
 
+const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 const SIMULATION_TICK := 0.1
 const RIGHT_PANEL_WIDTH := 310.0
 const LEGACY_WING_SEED := 0
@@ -237,6 +239,13 @@ var reclaim_active := false
 var reclaim_paused := false
 var keep_running := false
 var keep_running_seconds := 0.0
+const MILESTONES_KEY := "milestones"
+var milestone_claimed_ids: Array[String] = []
+var milestone_anniversaries := 0
+# Claim feedback is transient; the save records only earned ids and anniversaries.
+var milestone_last_claim_text := ""
+var milestone_banner_left := 0.0
+var _milestone_status: Dictionary = {}
 # Annex (north star slice 2): one keep-running project fed with meals above a reserve plus salvage.
 const ANNEX_KEY := "annex"
 # Cook auto food step ownership survives Save/LOAD: the Cook's blueprint ids (so a Cancel after LOAD
@@ -1245,6 +1254,12 @@ func create_snapshot() -> Dictionary:
 			"reserve": annex_reserve,
 			"done": annex_done,
 		}
+		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
+			snapshot[MILESTONES_KEY] = {
+				"version": 1,
+				"claimed": milestone_claimed_ids.duplicate(),
+				"anniversaries": milestone_anniversaries,
+			}
 	var cook_state := _cook_auto_snapshot()
 	if not cook_state.is_empty():
 		snapshot[COOK_AUTO_KEY] = cook_state
@@ -1364,6 +1379,10 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			annex_salvage = int(annex.salvage)
 			annex_reserve = int(annex.reserve)
 			annex_done = bool(annex.done)
+		if snapshot.has(MILESTONES_KEY):
+			var milestones: Dictionary = snapshot[MILESTONES_KEY]
+			milestone_claimed_ids.assign(milestones.claimed)
+			milestone_anniversaries = int(milestones.anniversaries)
 		_reconcile_annex()
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
@@ -1405,6 +1424,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	active_tool = "select"
 	map_grid.preview_tool = active_tool
 	_simulation_accumulator = 0.0
+	_refresh_milestone_status()
 	player_orders.show_breach_warning(
 		breach_system.phase == BreachSystem.Phase.WARNING and not breach_system.warning_acknowledged
 	)
@@ -1700,6 +1720,12 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		if typeof(annex.get("done")) != TYPE_BOOL:
 			return false
 		if bool(annex.done) and (int(annex.meals) < ANNEX_MEALS or int(annex.salvage) < ANNEX_SALVAGE):
+			return false
+	if snapshot.has(MILESTONES_KEY):
+		if not VaultMilestones.is_valid_state(snapshot[MILESTONES_KEY]):
+			return false
+		var annex: Variant = snapshot.get(ANNEX_KEY)
+		if not snapshot.has(KEEP_RUNNING_KEY) or not annex is Dictionary or annex.get("done") != true:
 			return false
 	if snapshot.has(COOK_AUTO_KEY) and not _valid_cook_auto_snapshot(snapshot[COOK_AUTO_KEY]):
 		return false
@@ -2694,6 +2720,7 @@ func start_keep_running() -> bool:
 	player_orders.hide_outcome()
 	status_message = "Keep running: the seal win is recorded. The vault carries on."
 	status_message_left = 5.0
+	_refresh_milestone_status()
 	_save_day_checkpoint()
 	save_game(false)
 	return true
@@ -2709,8 +2736,10 @@ func _advance_keep_running(delta_seconds: float) -> void:
 	keep_running_seconds += delta_seconds
 	_advance_annex(delta_seconds)
 	annex_welcome_left = maxf(0.0, annex_welcome_left - delta_seconds)
+	milestone_banner_left = maxf(0.0, milestone_banner_left - delta_seconds)
 	if keep_running_day() != day_before:
-		_maybe_feast()
+		var fed := _maybe_feast()
+		_advance_milestones(fed)
 		_record_progress()
 		_save_day_checkpoint()
 		save_game(false)
@@ -2735,7 +2764,84 @@ func _reset_keep_running() -> void:
 	_annex_tick_left = ANNEX_TICK
 	_annex_trickle_left = ANNEX_TRICKLE_INTERVAL
 	_annex_room_noted = 0
+	milestone_claimed_ids.clear()
+	milestone_anniversaries = 0
+	milestone_last_claim_text = ""
+	milestone_banner_left = 0.0
+	_refresh_milestone_status()
 	_apply_recreation_seek()
+
+
+func milestones_active() -> bool:
+	return keep_running and not ended and annex_done and annex_resident() != null
+
+
+func milestone_status() -> Dictionary:
+	return _milestone_status if milestones_active() else {}
+
+
+func _milestone_snapshot(feast_fired := false) -> Dictionary:
+	var moods: Array[float] = []
+	for resident: VaultResident in residents:
+		if resident.alive:
+			moods.append(resident.needs.mood)
+	return {
+		"day": keep_running_day(),
+		"has_rec": get_completed_building_count(VaultBuilding.Kind.RECREATION_CONSOLE) > 0,
+		"has_med": get_completed_building_count(VaultBuilding.Kind.MEDICAL_BED) > 0,
+		"moods": moods,
+		"alive": get_alive_count(),
+		"feast_fired": feast_fired,
+		"claimed": milestone_claimed_ids.duplicate(),
+		"anniversaries": milestone_anniversaries,
+	}
+
+
+func _advance_milestones(feast_fired: bool) -> void:
+	var id := ""
+	var reward := 0
+	if milestones_active():
+		id = VaultMilestones.evaluate(_milestone_snapshot(feast_fired))
+		if not id.is_empty():
+			reward = VaultMilestones.reward_for(id, milestone_anniversaries)
+			milestone_last_claim_text = VaultMilestones.claim_text(id, milestone_anniversaries)
+			if id == VaultMilestones.ANNIVERSARY:
+				milestone_anniversaries += 1
+			else:
+				milestone_claimed_ids.append(id)
+			food_system.add_salvage(reward)
+			status_message = milestone_last_claim_text
+			status_message_left = 6.0
+			milestone_banner_left = 30.0
+	# Refresh once per rollover, including days without a claim; signals see the new card state.
+	_refresh_milestone_status()
+	if not id.is_empty():
+		milestone_claimed.emit(id, reward)
+
+
+func _refresh_milestone_status() -> void:
+	if not milestones_active():
+		_milestone_status = {}
+		return
+	var snapshot := _milestone_snapshot()
+	var id := VaultMilestones.next_id(milestone_claimed_ids)
+	var anniversary := VaultMilestones.anniversary_day(milestone_anniversaries)
+	var progress := "%d/6" % milestone_claimed_ids.size()
+	if id == VaultMilestones.ANNIVERSARY:
+		progress = "ANNIVERSARY in %d days" % maxi(0, anniversary - keep_running_day())
+	_milestone_status = {
+		"next_id": id,
+		"title": VaultMilestones.title_for(id),
+		"goal_text": VaultMilestones.goal_text(id, snapshot),
+		"progress_text": progress,
+		"reward": VaultMilestones.reward_for(id, milestone_anniversaries),
+		"claimed_count": milestone_claimed_ids.size(),
+		"total_fixed": 6,
+		"anniversaries": milestone_anniversaries,
+		"last_claim_text": milestone_last_claim_text,
+		"next_text": VaultMilestones.next_text(id, snapshot, feast_threshold()),
+		"anniversary_day": anniversary,
+	}
 
 
 # Annex: every ANNEX_TICK one meal (only above the reserve, and never while someone is hungry) and
@@ -3388,6 +3494,7 @@ func _grant_annex_payoff() -> void:
 	power_grid.recalculate(buildings)
 	refresh_lighting(true)
 	oxygen_system.refresh_rates(residents, buildings, breach_system.is_open())
+	_refresh_milestone_status()
 
 
 func _annex_free_cells(count: int) -> Array[Vector2i]:
