@@ -2766,6 +2766,7 @@ func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	if game != null:
 		root.add_child(game)
+		game.set_away_clock(func() -> int: return 1_800_000_000)
 	return game
 
 

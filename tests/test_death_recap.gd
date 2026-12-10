@@ -121,6 +121,8 @@ func _game(sublevel := 3, relay := false, tutorial := false, observe_tips := fal
 	if "checkpoint_path" in game:
 		game.set("checkpoint_path", _checkpoint_path)
 	root.add_child(game)
+	if game.has_method("set_away_clock"):
+		game.set_away_clock(func() -> int: return 1_800_000_000)
 	game.set_process(false)
 	# The base control lacks injectable autosave paths. Disconnect its old day
 	# autosave only, so running the control cannot write the DEFAULT player slot.
