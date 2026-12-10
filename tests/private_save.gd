@@ -49,3 +49,5 @@ static func remove(game: Node) -> void:
 	_live -= 1
 	if _live == 0:
 		DirAccess.remove_absolute(run_dir())
+		# remove_absolute only succeeds on an empty folder, so another run's folder keeps the root.
+		DirAccess.remove_absolute(DIR)

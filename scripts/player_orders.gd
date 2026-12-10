@@ -161,11 +161,17 @@ var briefing_intro_label: Label
 var briefing_checklist_scroll: ScrollContainer
 var briefing_returning_title: Label
 var briefing_returning_note: Label
+var briefing_newshift_label: Label
+var hud_top_row: Control
+var hud_rail_content: Control
+var _hud_dimmed := false
 var briefing_toggle_button: Button
 var briefing_toggle_gap: Control
 const BRIEFING_FULL_SIZE := Vector2(560, 440)
-const RETURNING_NOTE_STEPPERS := "Perk and sublevel choices apply to NEW SHIFT only."
-const RETURNING_NOTE_PLAIN := "NEW SHIFT starts a fresh Day 1 wing instead."
+const RETURNING_NOTE := "NEW SHIFT starts a fresh Day 1 wing instead."
+const NEW_SHIFT_SECTION_LABEL := "IF YOU START A NEW SHIFT"
+# The Day 1 HUD behind a returning card is faded so DAY 1 / MEALS 12 never contradicts the saved vault.
+const HUD_DIM_ALPHA := 0.05
 var briefing_tips_label: Label
 # Records + ladder C6: the opening briefing's sublevel stepper (only once a deeper sublevel is
 # unlocked) and the rolled wing's record line.
@@ -254,6 +260,7 @@ func _build_interface() -> void:
 	top_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
 	top_row.add_theme_constant_override("separation", TOP_ROW_SEPARATION)
 	top_panel.add_child(top_row)
+	hud_top_row = top_row
 	var brand := Label.new()
 	brand.text = "VAULT WING // SUBLEVEL 07"
 	brand.add_theme_color_override("font_color", Color("77d3bc"))
@@ -297,6 +304,7 @@ func _build_interface() -> void:
 	right_margin.add_theme_constant_override("margin_top", 10)
 	right_margin.add_theme_constant_override("margin_bottom", 10)
 	right_panel.add_child(right_margin)
+	hud_rail_content = right_margin
 	var rail := VBoxContainer.new()
 	rail.add_theme_constant_override("separation", 4)
 	rail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -902,12 +910,6 @@ func _build_briefing() -> void:
 	shell.add_theme_constant_override("separation", 10)
 	shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_child(shell)
-	var title := Label.new()
-	title.text = "VAULT WING 07 // SEAL STABILIZATION"
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", Color("75d4b4"))
-	shell.add_child(title)
-	wing_briefing_title = title
 	briefing_returning_title = Label.new()
 	briefing_returning_title.name = "ReturningTitle"
 	briefing_returning_title.text = "YOUR SAVED VAULT"
@@ -915,6 +917,36 @@ func _build_briefing() -> void:
 	briefing_returning_title.add_theme_color_override("font_color", Color("efc56b"))
 	briefing_returning_title.visible = false
 	shell.add_child(briefing_returning_title)
+	briefing_continue_label = Label.new()
+	briefing_continue_label.name = "ContinueSummary"
+	briefing_continue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	briefing_continue_label.add_theme_font_size_override("font_size", 14)
+	briefing_continue_label.add_theme_color_override("font_color", Color("efc56b"))
+	briefing_continue_label.clip_text = true
+	briefing_continue_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	briefing_continue_label.visible = false
+	shell.add_child(briefing_continue_label)
+	briefing_returning_note = Label.new()
+	briefing_returning_note.name = "ReturningNote"
+	briefing_returning_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	briefing_returning_note.add_theme_font_size_override("font_size", 13)
+	briefing_returning_note.add_theme_color_override("font_color", Color("8faeb7"))
+	briefing_returning_note.visible = false
+	shell.add_child(briefing_returning_note)
+	# Everything below this label is about the wing a NEW SHIFT would start, never the saved vault.
+	briefing_newshift_label = Label.new()
+	briefing_newshift_label.name = "NewShiftSection"
+	briefing_newshift_label.text = NEW_SHIFT_SECTION_LABEL
+	briefing_newshift_label.add_theme_font_size_override("font_size", 14)
+	briefing_newshift_label.add_theme_color_override("font_color", Color("75d4b4"))
+	briefing_newshift_label.visible = false
+	shell.add_child(briefing_newshift_label)
+	var title := Label.new()
+	title.text = "VAULT WING 07 // SEAL STABILIZATION"
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color("75d4b4"))
+	shell.add_child(title)
+	wing_briefing_title = title
 	briefing_sublevel_row = HBoxContainer.new()
 	briefing_sublevel_row.add_theme_constant_override("separation", 8)
 	briefing_sublevel_row.visible = false
@@ -982,22 +1014,6 @@ func _build_briefing() -> void:
 	briefing_tips_label.add_theme_color_override("font_color", Color("8faeb7"))
 	briefing_tips_label.add_theme_font_size_override("font_size", 13)
 	shell.add_child(briefing_tips_label)
-	briefing_continue_label = Label.new()
-	briefing_continue_label.name = "ContinueSummary"
-	briefing_continue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	briefing_continue_label.add_theme_font_size_override("font_size", 14)
-	briefing_continue_label.add_theme_color_override("font_color", Color("efc56b"))
-	briefing_continue_label.clip_text = true
-	briefing_continue_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	briefing_continue_label.visible = false
-	shell.add_child(briefing_continue_label)
-	briefing_returning_note = Label.new()
-	briefing_returning_note.name = "ReturningNote"
-	briefing_returning_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	briefing_returning_note.add_theme_font_size_override("font_size", 13)
-	briefing_returning_note.add_theme_color_override("font_color", Color("8faeb7"))
-	briefing_returning_note.visible = false
-	shell.add_child(briefing_returning_note)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_theme_constant_override("separation", 8)
@@ -4758,6 +4774,7 @@ func _refresh_briefing_presentation() -> void:
 		briefing_load_button.visible = not (opening and (_opening_context == Opening.REPLAY or returning))
 	var collapsed := returning and not _briefing_expanded
 	briefing_returning_title.visible = returning
+	briefing_newshift_label.visible = returning and not collapsed
 	wing_briefing_title.visible = not collapsed
 	briefing_intro_label.visible = not collapsed
 	briefing_checklist_scroll.visible = not collapsed
@@ -4766,10 +4783,27 @@ func _refresh_briefing_presentation() -> void:
 	briefing_toggle_gap.visible = returning
 	briefing_toggle_button.text = "BRIEFING ▾" if _briefing_expanded else "BRIEFING ▸"
 	_refresh_sublevel_stepper()
-	var steppers := briefing_sublevel_row.visible or briefing_perk_row.visible
+	# The steppers and the RECORD line describe the candidate wing: on the returning card they live
+	# only inside the expanded "IF YOU START A NEW SHIFT" section.
+	if collapsed:
+		briefing_sublevel_row.visible = false
+		briefing_perk_row.visible = false
+		briefing_record_label.visible = false
 	briefing_returning_note.visible = returning
-	briefing_returning_note.text = (RETURNING_NOTE_STEPPERS if steppers else RETURNING_NOTE_PLAIN) if returning else ""
+	briefing_returning_note.text = RETURNING_NOTE if returning else ""
+	_set_hud_dimmed(returning)
 	_apply_briefing_panel_size(returning, collapsed)
+
+
+# Fades the top bar and right rail while the returning card is up; restored by the same refresh the
+# moment CONTINUE, NEW SHIFT or the fallback to the full briefing takes the card away. Writes nothing
+# unless the state changes, so a launch with no save never touches the HUD.
+func _set_hud_dimmed(dimmed: bool) -> void:
+	if dimmed == _hud_dimmed or hud_top_row == null or hud_rail_content == null:
+		return
+	_hud_dimmed = dimmed
+	hud_top_row.modulate.a = HUD_DIM_ALPHA if dimmed else 1.0
+	hud_rail_content.modulate.a = HUD_DIM_ALPHA if dimmed else 1.0
 
 
 # The first-launch / replay / HELP card keeps its exact 560x440 top-anchored geometry. The returning

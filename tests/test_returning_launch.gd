@@ -18,12 +18,15 @@ func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	_clear()
 	await _frame_case("no save: the first-launch briefing's layout and buttons are unchanged", _test_no_save_layout)
+	await _frame_case("no save: the top-anchored card (seeded steppers, HELP) is never centred; the HUD is untouched", _test_top_anchored)
 	await _frame_case("returning card: collapsed and measurably smaller; BRIEFING ▸ expands and folds it", _test_collapsed_card)
 	await _frame_case("returning card: the longest summary and note read in full at 1280x720", _test_longest_text)
 	await _frame_case("returning card: Tab visits CONTINUE, NEW SHIFT, BRIEFING ▸, steppers, never a hidden LOAD", _test_focus_traversal)
 	await _frame_case("real perk and sublevel input at launch keep CONTINUE, LOAD hidden, expansion and the save", _test_launch_steppers)
 	await _frame_case("a real REPLAY keeps CONTINUE and LOAD away through both steppers; NEW WING is a full briefing", _test_replay_and_new_wing)
 	await _frame_case("HELP mid-run is the full briefing even with a save on disk", _test_help_full)
+	await _frame_case("the expanded card leads with the saved vault; all candidate info sits under IF YOU START A NEW SHIFT", _test_section_order)
+	await _frame_case("the Day 1 HUD fades behind the returning card and returns on CONTINUE, NEW SHIFT and the vanished-save fallback", _test_hud_dim)
 	await _frame_case("a failed CONTINUE (save gone or bad) restores the full first-launch briefing", _test_failed_continue)
 	await _frame_case("the launch matrix: absent, invalid, in progress, won, KEEP RUNNING, death recap, loss, backup", _test_matrix)
 	await _frame_case("the NEW SHIFT confirm's longest copy fits as two clean lines; expansion survives Cancel", _test_confirm_copy)
@@ -167,6 +170,19 @@ func _panel_height(orders: PlayerOrders) -> float:
 	return orders.briefing_panel.get_global_rect().size.y
 
 
+func _hud_alpha(orders: PlayerOrders) -> Array[float]:
+	return [orders.hud_top_row.modulate.a, orders.hud_rail_content.modulate.a]
+
+
+func _assert_hud(orders: PlayerOrders, label: String, dimmed: bool) -> void:
+	var want := PlayerOrders.HUD_DIM_ALPHA if dimmed else 1.0
+	for alpha: float in _hud_alpha(orders):
+		_assert_true(is_equal_approx(alpha, want), "%s: the HUD is %s (alpha %.2f)" % [label, "faded" if dimmed else "untouched", alpha])
+	if not dimmed:
+		_assert_equal(orders.hud_top_row.modulate, Color.WHITE, "%s: the top bar's modulate is exactly white" % label)
+		_assert_equal(orders.hud_rail_content.modulate, Color.WHITE, "%s: the rail's modulate is exactly white" % label)
+
+
 func _assert_full(orders: PlayerOrders, label: String, begin_text := "BEGIN SHIFT", load_visible := true) -> void:
 	_assert_false(orders.briefing_continue_button.visible, "%s: no CONTINUE" % label)
 	_assert_false(orders.briefing_continue_label.visible, "%s: no summary" % label)
@@ -175,6 +191,8 @@ func _assert_full(orders: PlayerOrders, label: String, begin_text := "BEGIN SHIF
 	_assert_true(orders.wing_briefing_title.visible and orders.briefing_intro_label.visible and orders.briefing_checklist_scroll.visible and orders.briefing_tips_label.visible, "%s: the full brief shows" % label)
 	_assert_equal(orders.briefing_panel.custom_minimum_size, Vector2(560, 440), "%s: the full 560x440 card" % label)
 	_assert_equal(orders.briefing_load_button.visible, load_visible, "%s: LOAD %s" % [label, "shown" if load_visible else "hidden"])
+	_assert_false(orders.briefing_newshift_label.visible, "%s: no new-shift section label" % label)
+	_assert_hud(orders, label, false)
 	if orders.briefing_begin_button.visible:
 		_assert_equal(orders.briefing_begin_button.text, begin_text, "%s: %s" % [label, begin_text])
 
@@ -187,6 +205,12 @@ func _assert_returning(orders: PlayerOrders, label: String, expanded := false) -
 	_assert_equal(orders.briefing_begin_button.text, "NEW SHIFT", "%s: NEW SHIFT" % label)
 	_assert_equal(orders.briefing_checklist_scroll.visible, expanded, "%s: the REQUIRED list is %s" % [label, "shown" if expanded else "folded"])
 	_assert_equal(orders.briefing_toggle_button.text, "BRIEFING ▾" if expanded else "BRIEFING ▸", "%s: toggle label" % label)
+	_assert_equal(orders.briefing_newshift_label.visible, expanded, "%s: the new-shift section label %s" % [label, "shows" if expanded else "is folded"])
+	_assert_equal(orders.wing_briefing_title.visible, expanded, "%s: the candidate's wing title %s" % [label, "shows under the label" if expanded else "is folded"])
+	if not expanded:
+		_assert_false(orders.briefing_sublevel_row.visible or orders.briefing_perk_row.visible or orders.briefing_record_label.visible, "%s: no candidate steppers or RECORD beside the saved summary" % label)
+	_assert_hud(orders, label, true)
+	_assert_equal(orders.briefing_returning_note.text, PlayerOrders.RETURNING_NOTE, "%s: the note" % label)
 
 
 func _test_no_save_layout() -> void:
@@ -197,6 +221,7 @@ func _test_no_save_layout() -> void:
 	_assert_full(orders, "no save")
 	_assert_equal(orders.briefing_panel.get_global_rect(), Rect2(360, 140, 560, 440), "no save: the card sits where it always has")
 	_assert_equal(orders.briefing_panel.grow_vertical, Control.GROW_DIRECTION_END, "no save: the card's grow direction is unchanged")
+	_assert_equal([orders.briefing_panel.offset_top, orders.briefing_panel.offset_bottom], [-220.0, 220.0], "no save: the original top-anchored offsets")
 	var shown: Array[String] = []
 	for child: Node in orders.briefing_load_button.get_parent().get_children():
 		if child is Control and (child as Control).visible:
@@ -268,7 +293,7 @@ func _test_longest_text() -> void:
 		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 		_assert_true(width <= label.size.x, "'%s' reads in full (%.0f <= %.0f), never ellipsized" % [text, width, label.size.x])
 	var note := orders.briefing_returning_note
-	for text: String in [orders.RETURNING_NOTE_STEPPERS, orders.RETURNING_NOTE_PLAIN]:
+	for text: String in [orders.RETURNING_NOTE]:
 		var width := note.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, note.get_theme_font_size("font_size")).x
 		_assert_true(width <= note.size.x, "note '%s' fits one line (%.0f <= %.0f)" % [text, width, note.size.x])
 	_dispose(game)
@@ -302,16 +327,25 @@ func _test_focus_traversal() -> void:
 	var orders := game.player_orders
 	_assert_returning(orders, "seeded launch")
 	var ring := orders._briefing_focus_controls(true)
-	_assert_equal(ring.slice(0, 3), [orders.briefing_continue_button, orders.briefing_begin_button, orders.briefing_toggle_button] as Array[Control], "ring opens CONTINUE, NEW SHIFT, BRIEFING ▸")
-	_assert_false(ring.has(orders.briefing_load_button), "a hidden LOAD is not in the ring")
+	_assert_equal(ring, [orders.briefing_continue_button, orders.briefing_begin_button, orders.briefing_toggle_button] as Array[Control], "collapsed ring: CONTINUE, NEW SHIFT, BRIEFING ▸ (steppers are folded away)")
 	orders.briefing_continue_button.grab_focus()
 	var forward := _tab_walk(game, ring.size())
 	var backward := _tab_walk(game, ring.size(), true)
-	print("[FOCUS] Tab: %s" % " -> ".join(forward))
-	print("[FOCUS] Shift+Tab: %s" % " -> ".join(backward))
-	_focus_log.append("Tab: " + " -> ".join(forward))
-	_assert_equal(forward[0], "CONTINUE", "Tab starts on CONTINUE")
-	_assert_equal(forward.slice(1, 3), ["NEW SHIFT", "BRIEFING ▸"] as Array[String], "then NEW SHIFT, then BRIEFING ▸")
+	print("[FOCUS] collapsed Tab: %s" % " -> ".join(forward))
+	print("[FOCUS] collapsed Shift+Tab: %s" % " -> ".join(backward))
+	_assert_equal(forward, ["CONTINUE", "NEW SHIFT", "BRIEFING ▸", "CONTINUE"] as Array[String], "collapsed Tab: CONTINUE, NEW SHIFT, BRIEFING ▸, wrap")
+	_assert_equal(backward, ["CONTINUE", "BRIEFING ▸", "NEW SHIFT", "CONTINUE"] as Array[String], "collapsed Shift+Tab walks it back")
+	orders.briefing_toggle_button.pressed.emit()
+	await _layout()
+	ring = orders._briefing_focus_controls(true)
+	_assert_equal(ring.slice(0, 3), [orders.briefing_continue_button, orders.briefing_begin_button, orders.briefing_toggle_button] as Array[Control], "expanded ring opens CONTINUE, NEW SHIFT, BRIEFING ▾")
+	_assert_false(ring.has(orders.briefing_load_button), "a hidden LOAD is not in the ring")
+	orders.briefing_continue_button.grab_focus()
+	forward = _tab_walk(game, ring.size())
+	backward = _tab_walk(game, ring.size(), true)
+	print("[FOCUS] expanded Tab: %s" % " -> ".join(forward))
+	print("[FOCUS] expanded Shift+Tab: %s" % " -> ".join(backward))
+	_assert_equal(forward.slice(1, 4), ["NEW SHIFT", "BRIEFING ▾", "SUBLEVEL ◀"] as Array[String], "expanded Tab: then NEW SHIFT, BRIEFING ▾, the steppers")
 	_assert_equal(forward[forward.size() - 1], "CONTINUE", "and wraps back to CONTINUE")
 	_assert_false(forward.has("LOAD") or backward.has("LOAD"), "Tab and Shift+Tab never land on the hidden LOAD")
 	_assert_equal(backward[backward.size() - 1], "CONTINUE", "Shift+Tab wraps back too")
@@ -326,10 +360,10 @@ func _test_launch_steppers() -> void:
 	await _layout()
 	var orders := game.player_orders
 	var summary := orders.briefing_continue_label.text
-	_assert_true(orders.briefing_perk_row.visible and orders.briefing_sublevel_row.visible, "both steppers show on the seeded launch")
-	_assert_equal(orders.briefing_returning_note.text, orders.RETURNING_NOTE_STEPPERS, "the note says the choices apply to NEW SHIFT")
+	_assert_false(orders.briefing_perk_row.visible or orders.briefing_sublevel_row.visible or orders.briefing_record_label.visible, "collapsed: the candidate's steppers and RECORD stay folded away")
 	orders.briefing_toggle_button.pressed.emit()
 	await _layout()
+	_assert_true(orders.briefing_perk_row.visible and orders.briefing_sublevel_row.visible and orders.briefing_record_label.visible, "expanded: both steppers and RECORD show, under the new-shift label")
 	# Perk alone, by mouse, then by keyboard.
 	orders.briefing_perk_next_button.pressed.emit()
 	await _layout()
@@ -528,4 +562,147 @@ func _test_confirm_copy() -> void:
 	await _layout()
 	_assert_returning(orders, "expanded, after Cancel", true)
 	_dispose(game)
+	_clear()
+
+
+func _y(control: Control) -> float:
+	return control.get_global_rect().position.y
+
+
+func _test_section_order() -> void:
+	_write_fixture("kr")
+	var game := _seeded_launch()
+	await _layout()
+	var orders := game.player_orders
+	orders.briefing_toggle_button.pressed.emit()
+	await _layout()
+	_assert_returning(orders, "expanded", true)
+	var lead: Array[Control] = [orders.briefing_returning_title, orders.briefing_continue_label, orders.briefing_returning_note]
+	var section: Array[Control] = [orders.briefing_newshift_label, orders.wing_briefing_title, orders.briefing_sublevel_row, orders.briefing_perk_row, orders.briefing_record_label, orders.briefing_intro_label, orders.briefing_checklist_scroll, orders.briefing_tips_label]
+	var order: Array[Control] = lead + section
+	for index in order.size() - 1:
+		_assert_true(order[index].visible and order[index + 1].visible, "%s and %s are both on the expanded card" % [order[index].name, order[index + 1].name])
+		_assert_true(_y(order[index]) < _y(order[index + 1]), "%s sits above %s" % [order[index].name, order[index + 1].name])
+	_assert_true(_y(orders.briefing_continue_label) < _y(orders.wing_briefing_title), "the saved summary leads: it sits above the candidate's wing title")
+	_assert_equal(orders.briefing_newshift_label.text, "IF YOU START A NEW SHIFT", "the section label reads IF YOU START A NEW SHIFT")
+	var titles := 0
+	for control: Control in [orders.briefing_returning_title, orders.wing_briefing_title]:
+		if control.visible and _y(control) < _y(orders.briefing_newshift_label):
+			titles += 1
+	_assert_equal(titles, 1, "exactly one title above the section label (no stacked titles)")
+	for control: Control in section:
+		_assert_true(_y(control) >= _y(orders.briefing_newshift_label), "%s is not above the section label" % control.name)
+	var rect := orders.briefing_panel.get_global_rect()
+	_assert_true(rect.position.y >= 0.0 and rect.end.y <= 720.0, "the expanded card with steppers fits the 720 px screen (%s)" % str(rect))
+	for control: Control in order:
+		_assert_true(rect.encloses(control.get_global_rect()), "%s stays inside the card" % control.name)
+	print("[MEASURE] expanded card with steppers %s" % str(rect))
+	_dispose(game)
+	_clear()
+
+
+func _test_top_anchored() -> void:
+	_write_fixture("absent")
+	# Seeded launch with no save: the steppers push the card taller than 440 px; it grows down from y=140.
+	var game := _seeded_launch()
+	await _layout()
+	var orders := game.player_orders
+	_assert_full(orders, "seeded no-save launch")
+	_assert_true(orders.briefing_sublevel_row.visible and orders.briefing_perk_row.visible and orders.briefing_record_label.visible, "the seeded no-save launch shows its steppers and RECORD")
+	var rect := orders.briefing_panel.get_global_rect()
+	_assert_true(rect.size.y > 440.0, "the stepper card is taller than 440 px (%.0f)" % rect.size.y)
+	_assert_equal(rect.position, Vector2(360, 140), "the card hangs from the top-anchored y=140, not re-centred")
+	_assert_equal(rect.position.y + rect.size.y, 140.0 + rect.size.y, "its bottom edge follows its height")
+	_assert_equal([orders.briefing_panel.offset_top, orders.briefing_panel.offset_bottom], [-220.0, 220.0], "no-save: the original offsets")
+	_assert_equal(orders.briefing_panel.grow_vertical, Control.GROW_DIRECTION_END, "no-save: grows down")
+	_assert_equal(orders.briefing_panel.custom_minimum_size, Vector2(560, 440), "no-save: the original minimum")
+	_assert_false(orders._hud_dimmed, "no-save: no dim state")
+	_dispose(game)
+	# HELP over a save on disk is also the original top-anchored card.
+	_write_fixture("kr")
+	var help := _launch()
+	await _layout()
+	var helper := help.player_orders
+	helper.briefing_continue_button.pressed.emit()
+	while help.away_active():
+		help._advance_away_slice()
+	helper._close_away_card(true)
+	helper.open_help()
+	await _layout()
+	var help_rect := helper.briefing_panel.get_global_rect()
+	_assert_equal(help_rect.position, Vector2(360, 140), "HELP: the card hangs from y=140")
+	_assert_true(help_rect.size.y >= 440.0, "HELP: at least the 440 px card (%.0f)" % help_rect.size.y)
+	_assert_hud(helper, "HELP", false)
+	_dispose(help)
+	_clear()
+
+
+func _test_hud_dim() -> void:
+	# No save: never touched.
+	_write_fixture("absent")
+	var plain := _launch()
+	await _layout()
+	_assert_hud(plain.player_orders, "no-save launch", false)
+	_dispose(plain)
+	# Collapsed, expanded, re-rolled and mid-confirm: faded the whole time. NEW SHIFT restores it.
+	_write_fixture("kr")
+	var game := _seeded_launch()
+	await _layout()
+	var orders := game.player_orders
+	var clock := orders.clock_label.text
+	_assert_hud(orders, "collapsed", true)
+	orders.briefing_toggle_button.pressed.emit()
+	await _layout()
+	_assert_hud(orders, "expanded", true)
+	orders.briefing_perk_next_button.pressed.emit()
+	await _layout()
+	_assert_hud(orders, "after a re-roll", true)
+	orders.briefing_begin_button.pressed.emit()
+	await _layout()
+	_assert_true(orders.is_new_shift_confirm_open(), "NEW SHIFT asks first")
+	_assert_hud(orders, "while the confirm is up", true)
+	orders.briefing_confirm_cancel_button.pressed.emit()
+	await _layout()
+	_assert_hud(orders, "after Cancel", true)
+	orders.briefing_begin_button.pressed.emit()
+	await _layout()
+	orders.briefing_confirm_ok_button.pressed.emit()
+	await _layout()
+	_assert_false(orders.is_briefing_open(), "NEW SHIFT starts the new wing")
+	_assert_hud(orders, "after NEW SHIFT", false)
+	_assert_equal(orders.clock_label.text, clock, "the HUD text itself was never rewritten by the fade")
+	_dispose(game)
+	# CONTINUE restores it and loads the saved day.
+	_write_fixture("kr")
+	var cont := _launch()
+	await _layout()
+	_assert_hud(cont.player_orders, "launch", true)
+	cont.player_orders.briefing_continue_button.pressed.emit()
+	await _layout()
+	_assert_hud(cont.player_orders, "after CONTINUE", false)
+	_assert_true(cont.keep_running, "CONTINUE loaded the saved vault")
+	_dispose(cont)
+	# A NEW SHIFT that starts at once (a lost save) restores it too.
+	_write_fixture("loss")
+	var lost := _launch()
+	await _layout()
+	_assert_hud(lost.player_orders, "lost-save launch", true)
+	lost.player_orders.briefing_begin_button.pressed.emit()
+	await _layout()
+	_assert_hud(lost.player_orders, "after NEW SHIFT over a lost save", false)
+	_dispose(lost)
+	# The save vanishes under the collapsed card: the full briefing returns, undimmed.
+	for expanded: bool in [false, true]:
+		_write_fixture("kr")
+		var fallback := _launch()
+		await _layout()
+		if expanded:
+			fallback.player_orders.briefing_toggle_button.pressed.emit()
+			await _layout()
+		_remove_test_save(SAVE)
+		fallback.player_orders.briefing_continue_button.pressed.emit()
+		await _layout()
+		_assert_true(fallback.player_orders.is_briefing_open(), "the fallback keeps the briefing up")
+		_assert_hud(fallback.player_orders, "vanished-save fallback (%s)" % ("expanded" if expanded else "collapsed"), false)
+		_dispose(fallback)
 	_clear()

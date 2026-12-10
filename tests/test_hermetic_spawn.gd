@@ -3,6 +3,9 @@ extends "res://tests/test_runner.gd"
 # Test-save hygiene. This suite plants a fake player save in the default slot, so it only runs in a
 # user dir made fresh before Godot started (check.sh sets XDG_DATA_HOME and VT_ISOLATED_USER_DIR to
 # the same new folder). A killed run can then never leave a fake default save behind for anyone.
+# Run on its own (no isolation set), it makes that folder itself and re-runs itself in a child Godot
+# inside it, passing the child's output and exit code through. If it cannot start the child it says
+# exactly what went unchecked and exits non-zero; it never skips silently.
 
 # Spelled out here (not PrivateSave.SUFFIXES) so a cleanup that forgets a suffix cannot hide it.
 const OWNED_SUFFIXES: Array[String] = ["", ".tmp", ".bak"]
@@ -12,12 +15,12 @@ const SENTINEL_DIR := "user://test_saves/another_run_0_00000000"
 func _run() -> void:
 	var isolated := OS.get_environment("VT_ISOLATED_USER_DIR")
 	if isolated.is_empty() or isolated != OS.get_environment("XDG_DATA_HOME"):
-		print("HERMETIC SPAWN TESTS SKIPPED: run through scripts/check.sh (needs an isolated user dir)")
-		quit(0)
+		quit(_run_isolated())
 		return
 	_run_case("the isolated user dir starts with no player save", _test_fresh_dir)
 	await _frame_case("spawned test games never see or write the player's default save", _test_spawn)
 	await _frame_case("cleanup removes the game's own main/.tmp/.bak files and nothing of another run", _test_ownership)
+	await _frame_case("the empty test_saves folder is gone once the run's last game is", _test_root_removed)
 	print("")
 	if _failure_count == 0:
 		print("HERMETIC SPAWN TESTS PASSED: %d cases, %d assertions" % [_case_count, _assertion_count])
@@ -25,6 +28,42 @@ func _run() -> void:
 	else:
 		printerr("HERMETIC SPAWN TESTS FAILED: %d/%d cases, %d failed assertions of %d" % [_failed_case_count, _case_count, _failure_count, _assertion_count])
 		quit(1)
+
+
+# Starts a child Godot with its own fresh user dir (XDG_DATA_HOME, set through env) and returns its
+# exit code. The temp dir is removed afterwards, whatever the child did.
+func _run_isolated() -> int:
+	var env := "/usr/bin/env"
+	var made := DirAccess.create_temp("vt-hermetic", true)
+	if made == null or not FileAccess.file_exists(env):
+		printerr("HERMETIC SPAWN TESTS NOT RUN: could not start an isolated Godot here (%s; temp dir: %s)." % ["no /usr/bin/env" if not FileAccess.file_exists(env) else "env found", "failed" if made == null else "ok"])
+		printerr("NOT CHECKED: that spawned test games never see or write the default save slot; that cleanup removes only owned files. Run scripts/check.sh on Linux.")
+		return 1
+	var dir := made.get_current_dir()
+	print("[hermetic] no isolated user dir was set; re-running in a fresh one: %s" % dir)
+	var args: Array = ["XDG_DATA_HOME=" + dir, "VT_ISOLATED_USER_DIR=" + dir, OS.get_executable_path(), "--headless", "--path", ProjectSettings.globalize_path("res://"), "--script", "res://tests/test_hermetic_spawn.gd"]
+	var output: Array = []
+	var code := OS.execute(env, args, output, true)
+	for chunk in output:
+		print(chunk)
+	_remove_tree(dir)
+	if code != 0:
+		printerr("HERMETIC SPAWN TESTS: the isolated child run exited with code %d" % code)
+	return code
+
+
+# Deletes the temp folder this suite made, and only that: the name must carry its prefix.
+func _remove_tree(dir: String) -> void:
+	if dir.get_file().begins_with("vt-hermetic"):
+		_remove_all(dir)
+
+
+func _remove_all(dir: String) -> void:
+	for sub: String in DirAccess.get_directories_at(dir):
+		_remove_all(dir.path_join(sub))
+	for file: String in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(file))
+	DirAccess.remove_absolute(dir)
 
 
 func _frame_case(case_name: String, test: Callable) -> void:
@@ -137,3 +176,20 @@ func _test_ownership() -> void:
 		_assert_true(FileAccess.file_exists(path), "%s: another run's file survives" % path.get_file())
 		DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(SENTINEL_DIR)
+
+
+func _test_root_removed() -> void:
+	var game := _spawn_game()
+	await _layout()
+	_assert_true(DirAccess.dir_exists_absolute(PrivateSave.DIR), "a spawned game makes the test_saves folder")
+	game.free()
+	_assert_false(DirAccess.dir_exists_absolute(PrivateSave.run_dir()), "the run's folder is gone")
+	_assert_false(DirAccess.dir_exists_absolute(PrivateSave.DIR), "so is the empty test_saves folder")
+	# Another run's folder keeps it: only an empty root is ever removed.
+	DirAccess.make_dir_recursive_absolute(SENTINEL_DIR)
+	var other := _spawn_game()
+	other.free()
+	_assert_true(DirAccess.dir_exists_absolute(SENTINEL_DIR), "another run's folder survives")
+	_assert_true(DirAccess.dir_exists_absolute(PrivateSave.DIR), "and the root stays while it holds one")
+	DirAccess.remove_absolute(SENTINEL_DIR)
+	DirAccess.remove_absolute(PrivateSave.DIR)
