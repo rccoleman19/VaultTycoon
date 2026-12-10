@@ -1,0 +1,156 @@
+class_name VaultMilestones
+extends RefCounted
+
+const IDS: Array[String] = ["comforts", "fed", "steady", "day20", "day30", "day45"]
+const ANNIVERSARY := "anniversary"
+const TITLES := {
+	"comforts": "HOME COMFORTS",
+	"fed": "WELL FED",
+	"steady": "STEADY CREW",
+	"day20": "DAY 20",
+	"day30": "DAY 30",
+	"day45": "DAY 45",
+	ANNIVERSARY: "ANNIVERSARY",
+}
+const REWARDS := {
+	"comforts": 10,
+	"fed": 10,
+	"steady": 15,
+	"day20": 20,
+	"day30": 30,
+	"day45": 40,
+	ANNIVERSARY: 25,
+}
+const DAY_THRESHOLDS := {"day20": 20, "day30": 30, "day45": 45}
+const STEADY_MOOD := 70.0
+const STEADY_MIN_ALIVE := 4
+const ANNIVERSARY_FIRST_DAY := 60
+const ANNIVERSARY_EVERY := 15
+const MAX_ANNIVERSARIES := 1000
+const STATE_VERSION := 1
+
+
+static func evaluate(snapshot: Dictionary) -> String:
+	var claimed: Array = snapshot.get("claimed", [])
+	var day := int(snapshot.get("day", 0))
+	for id: String in IDS:
+		if id in claimed:
+			continue
+		match id:
+			"comforts":
+				if bool(snapshot.get("has_rec", false)) and bool(snapshot.get("has_med", false)):
+					return id
+			"fed":
+				if bool(snapshot.get("feast_fired", false)):
+					return id
+			"steady":
+				if int(snapshot.get("alive", 0)) >= STEADY_MIN_ALIVE:
+					var moods: Array = snapshot.get("moods", [])
+					var all_steady := true
+					for mood: float in moods:
+						if not (mood >= STEADY_MOOD):
+							all_steady = false
+							break
+					if all_steady:
+						return id
+			_:
+				if day >= int(DAY_THRESHOLDS[id]):
+					return id
+	# Fixed goals take priority, but an unmet goal does not block an anniversary.
+	if day >= anniversary_day(int(snapshot.get("anniversaries", 0))):
+		return ANNIVERSARY
+	return ""
+
+
+static func anniversary_day(index: int) -> int:
+	return ANNIVERSARY_FIRST_DAY + ANNIVERSARY_EVERY * index
+
+
+@warning_ignore("unused_parameter")
+static func reward_for(id: String, anniversary_index := 0) -> int:
+	return int(REWARDS.get(id, 0))
+
+
+static func title_for(id: String) -> String:
+	return str(TITLES.get(id, ""))
+
+
+static func next_id(claimed: Array) -> String:
+	for id: String in IDS:
+		if id not in claimed:
+			return id
+	return ANNIVERSARY
+
+
+static func goal_text(id: String, snapshot: Dictionary) -> String:
+	match id:
+		"comforts":
+			var built := int(bool(snapshot.get("has_rec", false))) + int(bool(snapshot.get("has_med", false)))
+			return "HOME COMFORTS · Rec + Med · %d/2 · +10 salvage" % built
+		"fed":
+			return "WELL FED · share a feast · +10 salvage"
+		"steady":
+			var ready := 0
+			var moods: Array = snapshot.get("moods", [])
+			for mood: float in moods:
+				if mood >= STEADY_MOOD:
+					ready += 1
+			return "STEADY CREW · mood 70+ · %d/%d · +15 salvage" % [ready, int(snapshot.get("alive", 0))]
+	if id not in DAY_THRESHOLDS and id != ANNIVERSARY:
+		return ""
+	var target := anniversary_day(int(snapshot.get("anniversaries", 0))) if id == ANNIVERSARY else int(DAY_THRESHOLDS[id])
+	var left := maxi(0, target - int(snapshot.get("day", 0)))
+	var countdown := "%d day%s" % [left, "" if left == 1 else "s"]
+	return "%s · hold to Day %d · %s · +%d salvage" % [title_for(id), target, countdown, reward_for(id)]
+
+
+static func next_text(id: String, snapshot: Dictionary, feast_threshold: int) -> String:
+	match id:
+		"comforts":
+			# The caller already has a comfort Next with the build action.
+			return ""
+		"fed":
+			return "Next: YOU keep %d+ meals · THEY share a feast" % feast_threshold
+		"steady":
+			return "Next: YOU lift crew mood to 70+ · +15 salvage"
+	if id in DAY_THRESHOLDS:
+		return "Next: YOU hold the vault to Day %d · +%d salvage" % [int(DAY_THRESHOLDS[id]), reward_for(id)]
+	if id == ANNIVERSARY:
+		return "Next: YOU hold the vault to Day %d · +25 salvage" % anniversary_day(int(snapshot.get("anniversaries", 0)))
+	return ""
+
+
+static func claim_text(id: String, anniversary_index: int) -> String:
+	if id == ANNIVERSARY:
+		return "MILESTONE · ANNIVERSARY · DAY %d · +25 salvage" % anniversary_day(anniversary_index)
+	if id in IDS:
+		return "MILESTONE · %s · +%d salvage" % [title_for(id), reward_for(id)]
+	return ""
+
+
+static func is_valid_state(data: Variant) -> bool:
+	if not data is Dictionary:
+		return false
+	var state: Dictionary = data
+	if state.size() != 3 or not state.has_all(["version", "claimed", "anniversaries"]):
+		return false
+	if not _is_integer_in_range(state.version, STATE_VERSION, STATE_VERSION):
+		return false
+	if not _is_integer_in_range(state.anniversaries, 0, MAX_ANNIVERSARIES):
+		return false
+	if not state.claimed is Array:
+		return false
+	var seen: Array[String] = []
+	for id: Variant in state.claimed:
+		if typeof(id) != TYPE_STRING or id not in IDS or id in seen:
+			return false
+		seen.append(id)
+	return true
+
+
+static func _is_integer_in_range(value: Variant, minimum: int, maximum: int) -> bool:
+	# JSON parses integers as floats; match the game's snapshot number checks.
+	if typeof(value) not in [TYPE_INT, TYPE_FLOAT]:
+		return false
+	var number := float(value)
+	return is_finite(number) and number == floorf(number) and number >= minimum and number <= maximum
