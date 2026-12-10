@@ -83,14 +83,13 @@ func _test_runs_on() -> void:
 	_assert_approximately(game.keep_running_seconds, 30.0, 0.2, "the keep-running clock advances")
 	game.player_orders.refresh()
 	_assert_equal(game.player_orders.clock_label.text, "DAY 8 · LIVE", "clock shows day 8")
-	_remove_test_save(SaveLoad.DEFAULT_PATH)
+	_remove_test_save(game.save_path)
 	game.step_simulation(15.0)
 	game.player_orders.refresh()
 	_assert_equal(game.player_orders.clock_label.text, "DAY 9 · LIVE", "clock rolls to day 9 after 40 s")
-	_assert_true(FileAccess.file_exists(SaveLoad.DEFAULT_PATH), "each keep-running day writes a checkpoint")
+	_assert_true(FileAccess.file_exists(game.save_path), "each keep-running day writes a checkpoint")
 	_assert_equal(game.day_cycle.elapsed_seconds, DayCycle.SECONDS_PER_DAY * DayCycle.DAYS_TO_SURVIVE, "the Day 7 clock stays complete")
 	_dispose(game)
-	_remove_test_save(SaveLoad.DEFAULT_PATH)
 
 
 func _test_next_alerts() -> void:

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const SEEK_HP := 95.0
 const JUST_ABOVE := 95.0001
 const DIG := ["Next: YOU place 1 bunk · THEY craft from Craft", "bed", "Place BUNK blueprints on carved floor. Undrafted Craft priority finishes them."]  # opening bunk is the honest DORMANT tip (OPENING_BUNKS=1)
@@ -50,6 +51,7 @@ func _run_case(label: String, test: Callable) -> void:
 
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

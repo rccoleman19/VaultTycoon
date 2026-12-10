@@ -8,6 +8,7 @@ extends SceneTree
 # Rec boost and its inspector reads the same before a save and after the load.
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const EPS := 0.0001
 
 var _case_count := 0
@@ -88,6 +89,7 @@ func _test_multiplier() -> void:
 
 func _spawn() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	for resident: VaultResident in game.residents:
 		_healthy(resident)

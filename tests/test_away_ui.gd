@@ -42,6 +42,7 @@ func _fresh() -> VaultGame:
 	root.size = Vector2i(1280, 720)
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	game.set_away_clock(func() -> int: return CLOCK_NOW)
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	# Layout frames must not advance the fixture; tests drive slices explicitly.

@@ -4,6 +4,7 @@ extends SceneTree
 # meals feed the living crew (one meal per resident per day).
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 
 var _case_count := 0
 var _assertion_count := 0
@@ -39,6 +40,7 @@ func _run_case(label: String, test: Callable) -> void:
 
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

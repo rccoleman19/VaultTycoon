@@ -10,6 +10,7 @@ func check(ok: bool, message: String) -> void:
 func _run() -> void:
 	_case_count += 1
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	var resident: VaultResident = game.residents[0]

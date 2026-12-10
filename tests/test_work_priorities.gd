@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const SAVE_TEST_PATH := "user://headless_work_priorities.json"
 
 var _assertion_count := 0
@@ -506,6 +507,7 @@ func _send_gui_key(game: VaultGame, keycode: Key) -> void:
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	if game != null:
+		PrivateSave.apply(game)
 		root.add_child(game)
 	return game
 

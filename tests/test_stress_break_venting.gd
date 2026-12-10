@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const TICK := VaultGame.SIMULATION_TICK
 const EPSILON := 0.000001
 const CHARGE_FOR_REC := "Next: YOU place a Charge Node · THEY power the Rec Console"
@@ -70,6 +71,7 @@ func _run_case(label: String, test: Callable) -> void:
 
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

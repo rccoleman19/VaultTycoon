@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const SAVE_PATH := "user://headless_snapshot_atomic.json"
 const REJECTED_MESSAGE := "The save did not contain a valid vault wing."
 const VERSION_MESSAGE := "The local save uses an unsupported version."
@@ -179,6 +180,7 @@ func _hardening_rejected_cases() -> Array:
 
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

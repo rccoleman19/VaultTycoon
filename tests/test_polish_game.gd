@@ -24,6 +24,7 @@ func _run() -> void:
 func _spawn(now := T0) -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	game.set_away_clock(func() -> int: return now)
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.set_process(false)
 	game.save_path = POLISH_SAVE

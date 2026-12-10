@@ -5,6 +5,7 @@ extends SceneTree
 # once the hatch is sealed.
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const EPS := 0.001
 
 var _case_count := 0
@@ -80,6 +81,7 @@ func _test_patch_quiets() -> void:
 
 func _test_live_beacon() -> void:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

@@ -5,6 +5,7 @@ extends SceneTree
 # Letting the air crash now slows the very repairs that fix it.
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const EPS := 0.0001
 const THIN_AIR_SAVE_TEST_PATH := "user://headless_thin_air_work.json"
 
@@ -73,6 +74,7 @@ func _test_multiplier() -> void:
 
 func _spawn() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

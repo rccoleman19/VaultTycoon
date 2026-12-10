@@ -5,6 +5,7 @@ extends SceneTree
 # up as recyclers refill the wing.
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const EPS := 0.001
 const WARM := Color(1.0, 0.82, 0.62)
 const COLD := Color("7F9BB8")
@@ -61,6 +62,7 @@ func _test_ramp() -> void:
 
 func _test_live_fill() -> void:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

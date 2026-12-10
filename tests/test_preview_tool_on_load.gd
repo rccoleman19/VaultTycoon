@@ -128,7 +128,7 @@ func _press_menu(game: VaultGame, text: String) -> void:
 
 func _save_slot(game: VaultGame) -> void:
 	_press_menu(game, "SAVE")
-	_assert_true(FileAccess.file_exists(SaveLoad.DEFAULT_PATH), "fixture: SAVE wrote the local slot")
+	_assert_true(FileAccess.file_exists(game.save_path), "fixture: SAVE wrote the game's slot")
 
 
 func _ghost_visible(game: VaultGame) -> bool:

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 
 var _assertion_count := 0
 var _failure_count := 0
@@ -748,6 +749,7 @@ func _prepare_residents(game: VaultGame) -> void:
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	if game != null:
+		PrivateSave.apply(game)
 		root.add_child(game)
 	return game
 

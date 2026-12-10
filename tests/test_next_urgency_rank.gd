@@ -36,6 +36,7 @@ func _relay_lumen_game() -> VaultGame:
 	_assert_true(records.record(0x0B01, true, 3, 9, 7, true), "three-star Annex record earns RELAY LUMEN")
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	game.records_path = RECORDS_PATH
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.equipped_perk = VaultGame.PERK_RELAY_LUMEN
 	game.new_game(true, 4242, 3)

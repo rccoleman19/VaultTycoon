@@ -5,6 +5,7 @@ extends SceneTree
 ## VaultGame._unhandled_input -> issue_order_at_screen / issue_order.
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const FOCUS := Vector2i(23, 16)
 const EDGE_ZOOMS := [0.75, 1.0, 1.8]
 const WHEEL_ZOOMS := [0.75, 0.88, 1.0, 1.12, 1.24, 1.36, 1.48, 1.6, 1.72, 1.8]
@@ -75,6 +76,7 @@ func _run_case(label: String, test: Callable) -> void:
 
 func _spawn_game(zoom := 1.0) -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
+	PrivateSave.apply(game)
 	root.add_child(game)
 	game.begin_shift()
 	game.user_paused = true

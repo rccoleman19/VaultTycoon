@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+const PrivateSave := preload("res://tests/private_save.gd")
 const SAVE_TEST_PATH := "user://headless_round_trip.json"
 const BREACH_SAVE_TEST_PATH := "user://headless_breach_round_trip.json"
 const OXYGEN_SAVE_TEST_PATH := "user://headless_oxygen_round_trip.json"
@@ -2765,6 +2766,7 @@ func _test_managed_day_seven_win(with_medical := false) -> void:
 func _spawn_game() -> VaultGame:
 	var game := MAIN_SCENE.instantiate() as VaultGame
 	if game != null:
+		PrivateSave.apply(game)
 		root.add_child(game)
 		game.set_away_clock(func() -> int: return 1_800_000_000)
 	return game
@@ -2793,6 +2795,8 @@ func _add_completed_building(game: VaultGame, kind: int, cell: Vector2i) -> Vaul
 
 func _dispose(node: Node) -> void:
 	if node != null and is_instance_valid(node):
+		if node is VaultGame:
+			PrivateSave.remove(node)
 		node.free()
 
 
