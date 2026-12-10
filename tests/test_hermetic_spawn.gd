@@ -4,6 +4,8 @@ extends "res://tests/test_runner.gd"
 # user dir made fresh before Godot started (check.sh sets XDG_DATA_HOME and VT_ISOLATED_USER_DIR to
 # the same new folder). A killed run can then never leave a fake default save behind for anyone.
 
+# Spelled out here (not PrivateSave.SUFFIXES) so a cleanup that forgets a suffix cannot hide it.
+const OWNED_SUFFIXES: Array[String] = ["", ".tmp", ".bak"]
 const SENTINEL_DIR := "user://test_saves/another_run_0_00000000"
 
 
@@ -96,7 +98,7 @@ func _test_spawn() -> void:
 func _test_ownership() -> void:
 	DirAccess.make_dir_recursive_absolute(SENTINEL_DIR)
 	var sentinels: Array[String] = []
-	for suffix: String in PrivateSave.SUFFIXES:
+	for suffix: String in OWNED_SUFFIXES:
 		sentinels.append(SENTINEL_DIR + "/1_save.json" + suffix)
 	for path: String in sentinels:
 		_write(path, "another run")
@@ -106,7 +108,7 @@ func _test_ownership() -> void:
 	var owned: Array[String] = []
 	for game: VaultGame in [a, b]:
 		for path: String in [game.save_path, game.checkpoint_path]:
-			for suffix: String in PrivateSave.SUFFIXES:
+			for suffix: String in OWNED_SUFFIXES:
 				_write(path + suffix, "owned")
 				owned.append(path + suffix)
 	var a_files := owned.slice(0, 6)
@@ -120,6 +122,17 @@ func _test_ownership() -> void:
 	for path: String in owned:
 		_assert_false(FileAccess.file_exists(path), "%s: removed" % path.get_file())
 	_assert_false(DirAccess.dir_exists_absolute(PrivateSave.run_dir()), "this run's empty folder is removed")
+	# The run's folder outlives a freed game while another live game has written nothing yet.
+	var c := _spawn_game()
+	var d := _spawn_game()
+	await _layout()
+	c.free()
+	_assert_true(DirAccess.dir_exists_absolute(PrivateSave.run_dir()), "the run's folder stays while a game of the run lives")
+	d.begin_shift()
+	_assert_true(d.save_game(false), "a live game still saves after another game of the run is freed")
+	_assert_true(FileAccess.file_exists(d.save_path), "its save lands in the run's folder")
+	d.free()
+	_assert_false(DirAccess.dir_exists_absolute(PrivateSave.run_dir()), "the folder goes with the run's last game")
 	for path: String in sentinels:
 		_assert_true(FileAccess.file_exists(path), "%s: another run's file survives" % path.get_file())
 		DirAccess.remove_absolute(path)
