@@ -170,14 +170,17 @@ func _panel_height(orders: PlayerOrders) -> float:
 	return orders.briefing_panel.get_global_rect().size.y
 
 
-func _hud_alpha(orders: PlayerOrders) -> Array[float]:
-	return [orders.hud_top_row.modulate.a, orders.hud_rail_content.modulate.a]
-
-
 func _assert_hud(orders: PlayerOrders, label: String, dimmed: bool) -> void:
-	var want := PlayerOrders.HUD_DIM_ALPHA if dimmed else 1.0
-	for alpha: float in _hud_alpha(orders):
-		_assert_true(is_equal_approx(alpha, want), "%s: the HUD is %s (alpha %.2f)" % [label, "faded" if dimmed else "untouched", alpha])
+	# A fixed ceiling, not the code's own constant, so a weakened fade (e.g. 0.6) cannot pass.
+	const DIM_CEILING := 0.15
+	var top_alpha := orders.hud_top_row.modulate.a
+	var rail_alpha := orders.hud_rail_content.modulate.a
+	if dimmed:
+		_assert_true(top_alpha <= DIM_CEILING, "%s: the top bar is faded to at most %.2f (alpha %.2f)" % [label, DIM_CEILING, top_alpha])
+		_assert_true(rail_alpha <= DIM_CEILING, "%s: the right rail is faded to at most %.2f (alpha %.2f)" % [label, DIM_CEILING, rail_alpha])
+	else:
+		_assert_true(is_equal_approx(top_alpha, 1.0), "%s: the top bar is untouched (alpha %.2f)" % [label, top_alpha])
+		_assert_true(is_equal_approx(rail_alpha, 1.0), "%s: the right rail is untouched (alpha %.2f)" % [label, rail_alpha])
 	if not dimmed:
 		_assert_equal(orders.hud_top_row.modulate, Color.WHITE, "%s: the top bar's modulate is exactly white" % label)
 		_assert_equal(orders.hud_rail_content.modulate, Color.WHITE, "%s: the rail's modulate is exactly white" % label)

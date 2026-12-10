@@ -19,7 +19,8 @@ func _run() -> void:
 		return
 	# The env vars only isolate where Godot honours XDG_DATA_HOME (Linux/BSD). Check where user:// really
 	# points before any fixture is written; if it is outside the isolated dir, touch nothing.
-	if not OS.get_user_data_dir().begins_with(isolated):
+	# The "/" keeps a sibling folder that merely starts with the same name (isolated + "x") out.
+	if not OS.get_user_data_dir().begins_with(isolated.trim_suffix("/") + "/"):
 		printerr("HERMETIC SPAWN TESTS NOT RUN: user:// (%s) is not inside the isolated dir (%s), so planting a fake player save could hit a real one." % [OS.get_user_data_dir(), isolated])
 		printerr("NOT CHECKED: that spawned test games never see or write the default save slot; that cleanup removes only owned files.")
 		quit(1)
