@@ -5,6 +5,7 @@ const DIG_SALVAGE_YIELD := 3
 const MAX_VISIBLE_ALERTS := 2
 const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
+const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 
 # Keep a plain-text view for alert clause/fold readers while rendering each row separately.
 class AlertDetails extends VBoxContainer:
@@ -273,6 +274,7 @@ func _build_interface() -> void:
 	_build_comfort_card(summary)
 	_build_food_plan_card(summary)
 	_build_annex_card(summary)
+	_build_milestones_card(summary)
 	upgrade_offer_button = Button.new()
 	upgrade_offer_button.visible = false
 	upgrade_offer_button.custom_minimum_size.y = 26
@@ -1228,6 +1230,7 @@ func refresh() -> void:
 	_refresh_comfort()
 	_refresh_food_plan()
 	_refresh_annex()
+	_refresh_milestones()
 	_refresh_roster()
 	_refresh_work_priorities_board()
 	_refresh_crew_mood()
@@ -3709,6 +3712,9 @@ func _refresh_alerts(step: Dictionary) -> void:
 		alerts.append("VICTORY PENDING · %s" % " + ".join(victory_blockers))
 	if game.keep_running and game.annex_welcome_left > 0.0 and game.annex_resident() != null:
 		alerts.append(ANNEX_TEXT.welcome % game.annex_resident().resident_name.to_upper())
+	var milestone_notice := game.milestones_active() and game.milestone_banner_left > 0.0 and not outcome_panel.visible
+	if milestone_notice:
+		alerts.append(str(game.milestone_status().last_claim_text))
 	var air_tap := air_safe_tap_seconds()
 	if is_finite(air_tap) and air_tap > 0.0 and (game.oxygen_system.is_low() or air_early_warning()):
 		alerts.append("OXYGEN · " + _air_countdown_text(air_tap))
@@ -3816,7 +3822,10 @@ func _refresh_alerts(step: Dictionary) -> void:
 		alerts.append("CRITICAL: %s" % critical_resident.resident_name)
 	# The cache is informational and must not escalate the status colour.
 	var only_welcome := alerts.size() == 1 and game.keep_running and game.annex_welcome_left > 0.0 and alerts[0].begins_with("NEW CREW")
-	var alert_color := Color("75d4b4") if alerts.is_empty() or only_welcome else Color("ef6860")
+	# A claim, including one beside the welcome, is informational too.
+	var only_milestone := milestone_notice and alerts.size() == 1
+	var welcome_and_milestone := milestone_notice and alerts.size() == 2 and alerts[0].begins_with("NEW CREW")
+	var alert_color := Color("75d4b4") if alerts.is_empty() or only_welcome or only_milestone or welcome_and_milestone else Color("ef6860")
 	var cache_notice := game.supply_cache_alert()
 	if not cache_notice.is_empty():
 		alerts.append(cache_notice)
@@ -4745,6 +4754,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 	show_work_priorities(false)
 	show_breach_warning(false)
 	outcome_panel.visible = true
+	_refresh_milestones()
 	_outcome_backdrop.visible = not won
 	var resumable := not won and game.outcome == "death" and game.can_still_win_shift()
 	outcome_resume_button.visible = resumable
@@ -6298,6 +6308,10 @@ func keep_running_default_step() -> Dictionary:
 	if game.annex_active():
 		return {"text": ANNEX_TEXT.next, "tool": "select"}
 	if game.annex_done:
+		if game.milestones_active():
+			var next_text := str(game.milestone_status().get("next_text", ""))
+			if not next_text.is_empty():
+				return {"text": next_text, "tool": "select"}
 		return {"text": ANNEX_TEXT.stable_next, "tool": "select"}
 	return {"text": KEEP_RUNNING_TEXT.next, "tool": "select"}
 
@@ -6532,3 +6546,100 @@ func _refresh_annex() -> void:
 	annex_reserve_label.text = ANNEX_TEXT.reserve % game.annex_reserve
 	annex_minus_button.disabled = game.annex_reserve <= VaultGame.ANNEX_RESERVE_MIN
 	annex_plus_button.disabled = game.annex_reserve >= VaultGame.ANNEX_RESERVE_MAX
+
+
+var milestones_card: VBoxContainer
+var milestones_header: Label
+var milestones_goal_label: Label
+var milestones_progress: ProgressBar
+var milestones_last_claim_label: Label
+var milestones_perk_label: Label
+var _milestones_status: Dictionary = {}
+
+
+func _build_milestones_card(parent: Control) -> void:
+	milestones_card = VBoxContainer.new()
+	milestones_card.name = "MilestonesCard"
+	milestones_card.visible = false
+	milestones_card.add_theme_constant_override("separation", 2)
+	parent.add_child(milestones_card)
+	milestones_header = _milestones_label(13, Color("8faeb7"))
+	milestones_goal_label = _milestones_label(12, Color("efc56b"))
+	milestones_progress = ProgressBar.new()
+	milestones_progress.min_value = 0.0
+	milestones_progress.max_value = 1.0
+	milestones_progress.step = 0.0
+	milestones_progress.show_percentage = false
+	milestones_progress.custom_minimum_size.y = 6
+	milestones_progress.modulate = Color("75d4b4")
+	milestones_card.add_child(milestones_progress)
+	milestones_last_claim_label = _milestones_label(12, Color("75d4b4"))
+	milestones_last_claim_label.visible = false
+	milestones_perk_label = _milestones_label(12, Color("8faeb7"))
+	milestones_perk_label.visible = false
+
+
+func _milestones_label(font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	milestones_card.add_child(label)
+	return label
+
+
+func _refresh_milestones() -> void:
+	if milestones_card == null:
+		return
+	var active := game.milestones_active() and not outcome_panel.visible
+	if milestones_card.visible != active:
+		milestones_card.visible = active
+	if not active:
+		return
+	var status := game.milestone_status()
+	# The game replaces this dictionary at rollovers/load, even if its text stays equal.
+	if is_same(status, _milestones_status):
+		return
+	_milestones_status = status
+	var claimed := int(status.claimed_count)
+	var total := int(status.total_fixed)
+	var header := "MILESTONES · %d/%d" % [claimed, total]
+	var progress := float(claimed) / float(total)
+	if claimed == total:
+		var days_left := maxi(0, int(status.anniversary_day) - game.keep_running_day())
+		header += " · ANNIV in %dd" % days_left
+		progress = 1.0 - clampf(float(days_left) / float(VaultMilestones.ANNIVERSARY_EVERY), 0.0, 1.0)
+	if milestones_header.text != header:
+		milestones_header.text = header
+	if milestones_goal_label.text != str(status.goal_text):
+		milestones_goal_label.text = str(status.goal_text)
+	if milestones_progress.value != progress:
+		milestones_progress.value = progress
+	var last_claim := str(status.last_claim_text)
+	if milestones_last_claim_label.text != last_claim:
+		milestones_last_claim_label.text = last_claim
+	if milestones_last_claim_label.visible != not last_claim.is_empty():
+		milestones_last_claim_label.visible = not last_claim.is_empty()
+	var perks := _milestones_perk_text() if game.records_enabled() else ""
+	if milestones_perk_label.text != perks:
+		milestones_perk_label.text = perks
+	if milestones_perk_label.visible != not perks.is_empty():
+		milestones_perk_label.visible = not perks.is_empty()
+
+
+func _milestones_perk_text() -> String:
+	var unlocked := game.unlocked_perks()
+	var records := game.wing_records()
+	var badges := records.annex_badge_sublevels()
+	var parts: Array[String] = ["NEXT WING"]
+	for id: String in [VaultGame.PERK_BUNKROOM, VaultGame.PERK_GROW_NOOK, VaultGame.PERK_RELAY_LUMEN]:
+		var perk: Dictionary = VaultGame.PERKS[id]
+		var progress := "ready"
+		if id not in unlocked:
+			if perk.has("unlock_annex_stars"):
+				if not records.has_annex_badge_with_stars(int(perk.unlock_annex_stars)):
+					progress = "needs %d★ Annex" % int(perk.unlock_annex_stars)
+			else:
+				progress = "%d/%d" % [badges, int(perk.unlock_annex)]
+		parts.append("%s %s" % [str(perk.name), progress])
+	return " · ".join(parts)
