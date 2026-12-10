@@ -6,6 +6,9 @@ const MAX_VISIBLE_ALERTS := 2
 const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
+const VaultAway := preload("res://scripts/vault_away.gd")
+const AWAY_CARD_LINES := 9
+const AWAY_TICKS_PER_DAY := 400
 
 # Keep a plain-text view for alert clause/fold readers while rendering each row separately.
 class AlertDetails extends VBoxContainer:
@@ -157,6 +160,18 @@ var outcome_retry_reason: Label
 var _outcome_backdrop: ColorRect
 var _outcome_legacy_row: HBoxContainer
 var _outcome_recap_row: HBoxContainer
+# Offline catch-up card: built once, every node reused for both states.
+var away_panel: PanelContainer
+var away_title: Label
+var away_bar: ProgressBar
+var away_day_label: Label
+var away_lines: Array[Label] = []
+var away_button_row: HBoxContainer
+var away_resume_button: Button
+var away_stay_button: Button
+var _away_backdrop: ColorRect
+var _away_start_day := 0
+var _away_shown_day := -1
 var _survival_tips := {}
 var _survival_tip_details := {}
 var _survival_tip_sample_left := 0.0
@@ -181,6 +196,8 @@ var _next_mood_tip_owner_id := 0
 func setup(game_node: VaultGame) -> void:
 	game = game_node
 	_build_interface()
+	game.away_progress.connect(_on_away_progress)
+	game.away_finished.connect(_on_away_finished)
 
 
 func _build_interface() -> void:
@@ -633,6 +650,7 @@ func _build_interface() -> void:
 	_build_briefing()
 	_build_breach_warning()
 	_build_outcome()
+	_build_away_card()
 
 
 func _on_architect_tab_pressed(tab_id: String) -> void:
@@ -1150,6 +1168,9 @@ func sync_next_label() -> void:
 
 
 func refresh() -> void:
+	# The HUD keeps its pre-absence text until the return card closes, so nothing flickers behind it.
+	if is_away_card_open():
+		return
 	_update_idle_crew_tracking()
 	if game == null or clock_label == null:
 		return
@@ -4557,7 +4578,128 @@ func is_help_open() -> bool:
 
 
 func is_briefing_open() -> bool:
-	return briefing_overlay != null and briefing_overlay.visible
+	return (briefing_overlay != null and briefing_overlay.visible) or is_away_card_open()
+
+
+func is_away_card_open() -> bool:
+	return away_panel != null and away_panel.visible
+
+
+func _build_away_card() -> void:
+	_away_backdrop = ColorRect.new()
+	_away_backdrop.name = "AwayBackdrop"
+	_away_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_away_backdrop.color = Color(0.02, 0.04, 0.05, 0.76)
+	_away_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_away_backdrop.visible = false
+	root.add_child(_away_backdrop)
+	away_panel = PanelContainer.new()
+	away_panel.name = "AwayCard"
+	away_panel.set_anchors_preset(Control.PRESET_CENTER)
+	away_panel.position = Vector2(-260, -150)
+	away_panel.size = Vector2(520, 300)
+	away_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	away_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	away_panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), 3))
+	root.add_child(away_panel)
+	var margin := MarginContainer.new()
+	for side in ["margin_left", "margin_right"]:
+		margin.add_theme_constant_override(side, 24)
+	for side in ["margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, 16)
+	away_panel.add_child(margin)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 4)
+	margin.add_child(content)
+	away_title = Label.new()
+	away_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_title.add_theme_font_size_override("font_size", 22)
+	away_title.add_theme_color_override("font_color", Color("efc56b"))
+	content.add_child(away_title)
+	away_bar = ProgressBar.new()
+	away_bar.min_value = 0.0
+	away_bar.max_value = 1.0
+	away_bar.show_percentage = false
+	away_bar.custom_minimum_size = Vector2(0, 18)
+	content.add_child(away_bar)
+	away_day_label = Label.new()
+	away_day_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_day_label.add_theme_font_size_override("font_size", 16)
+	content.add_child(away_day_label)
+	for index in AWAY_CARD_LINES:
+		var line := Label.new()
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.add_theme_font_size_override("font_size", 15)
+		line.visible = false
+		content.add_child(line)
+		away_lines.append(line)
+	away_button_row = HBoxContainer.new()
+	away_button_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	away_button_row.add_theme_constant_override("separation", 12)
+	content.add_child(away_button_row)
+	away_resume_button = Button.new()
+	away_resume_button.name = "AwayResumeButton"
+	away_resume_button.text = "RESUME VAULT"
+	away_resume_button.pressed.connect(_close_away_card.bind(true))
+	away_button_row.add_child(away_resume_button)
+	away_stay_button = Button.new()
+	away_stay_button.name = "AwayStayButton"
+	away_stay_button.text = "STAY PAUSED"
+	away_stay_button.pressed.connect(_close_away_card.bind(false))
+	away_button_row.add_child(away_stay_button)
+	away_panel.visible = false
+
+
+func _show_away_card() -> void:
+	away_panel.visible = true
+	_away_backdrop.visible = true
+
+
+func _on_away_progress(done: int, total: int, day: int) -> void:
+	# The card belongs to the won vault only; nothing pre-win ever opens it.
+	if game == null or not game.keep_running:
+		return
+	if not away_bar.visible or not is_away_card_open():
+		_away_start_day = day
+		_away_shown_day = -1
+		away_title.text = "CATCHING UP"
+		away_bar.visible = true
+		away_day_label.visible = true
+		for line: Label in away_lines:
+			line.visible = false
+		away_button_row.visible = false
+		# Paint the HUD once from the loaded vault; it then holds this pre-replay text until the card closes.
+		refresh()
+		_show_away_card()
+	away_bar.value = float(done) / float(maxi(1, total))
+	# Text changes only when the vault day does, not every tick.
+	if day != _away_shown_day:
+		_away_shown_day = day
+		away_day_label.text = "Day %d · %d of %d days" % [day, day - _away_start_day, ceili(float(total) / float(AWAY_TICKS_PER_DAY))]
+
+
+func _on_away_finished(report: Dictionary) -> void:
+	if game == null or not game.keep_running:
+		return
+	away_title.text = "WELCOME BACK · away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
+	away_bar.visible = false
+	away_day_label.visible = false
+	var lines := VaultAway.summary_lines(report)
+	for index in away_lines.size():
+		var line := away_lines[index]
+		line.visible = index < lines.size()
+		line.text = lines[index] if index < lines.size() else ""
+	away_button_row.visible = true
+	_show_away_card()
+	away_resume_button.grab_focus()
+
+
+func _close_away_card(resume: bool) -> void:
+	away_panel.visible = false
+	_away_backdrop.visible = false
+	_away_shown_day = -1
+	game.acknowledge_away(resume)
+	refresh()
 
 
 func show_breach_warning(visible: bool) -> void:
