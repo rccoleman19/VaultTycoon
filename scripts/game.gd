@@ -5,8 +5,12 @@ signal game_started
 signal game_won(survivors: int)
 signal game_lost
 signal milestone_claimed(id: String, reward: int)
+signal away_progress(done: int, total: int, day: int)
+signal away_finished(report: Dictionary)
 
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
+const VaultAway := preload("res://scripts/vault_away.gd")
+const AWAY_KEY := "away"
 const SIMULATION_TICK := 0.1
 const RIGHT_PANEL_WIDTH := 310.0
 const LEGACY_WING_SEED := 0
@@ -279,8 +283,25 @@ var _idle_start_dismissed_cache := {}
 var _simulation_accumulator := 0.0
 var _dragging_camera := false
 
+var away_clock: Callable
+var _away_session_start := 0
+var _away_paused_at := -1
+var _away_running := false
+var _away_report: Dictionary = {}
+var _away_backup: Dictionary = {}
+var _away_meals_before := 0
+var _away_salvage_before := 0
+var _away_alive_before := 0
+# Test-only controls; production uses the time budget, guard and standard cap.
+var away_ticks_per_frame := 0
+var away_test_disable_guard := false
+var away_test_cap_override := 0
+
 
 func _ready() -> void:
+	if not away_clock.is_valid():
+		away_clock = func() -> int: return floori(Time.get_unix_time_from_system())
+	_away_session_start = int(away_clock.call())
 	var designed := Vector2i(1280, 720)
 	if DisplayServer.window_get_size() != designed:
 		DisplayServer.window_set_size(designed)
@@ -309,6 +330,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if away_active():
+		_advance_away_slice()
+		return
 	_update_camera(delta)
 	_sync_3d_play_view(false)
 	status_message_left = maxf(0.0, status_message_left - delta)
@@ -323,6 +347,175 @@ func _process(delta: float) -> void:
 				_simulation_accumulator = 0.0
 				break
 	player_orders.refresh()
+
+
+func set_away_clock(c: Callable) -> void:
+	away_clock = c
+	_away_session_start = _away_now()
+
+
+func _away_now() -> int:
+	# Unreadied test instances have no system clock and cannot earn an absence.
+	return int(away_clock.call()) if away_clock.is_valid() else 0
+
+
+func away_active() -> bool:
+	return _away_running
+
+
+func acknowledge_away(resume: bool) -> void:
+	if not away_active() and resume:
+		user_paused = false
+
+
+func _notification(what: int) -> void:
+	if away_active():
+		return
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED:
+			if VaultAway.is_eligible(keep_running, ended, outcome) and _away_paused_at < 0:
+				var now := _away_now()
+				save_game(false)
+				_away_paused_at = now
+		NOTIFICATION_APPLICATION_RESUMED:
+			if _away_paused_at >= 0:
+				var paused_at := _away_paused_at
+				_away_paused_at = -1
+				_simulation_accumulator = 0.0
+				var seconds := _away_now() - paused_at
+				start_away_catchup(VaultAway.ticks_for(seconds), seconds)
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			if VaultAway.is_eligible(keep_running, ended, outcome):
+				save_game(false)
+
+
+# Both runners share the same tick, guard and settlement path. Only hooks compute credit.
+func start_away_catchup(ticks: int, away_seconds := 0) -> bool:
+	if away_active() or ticks <= 0 or not VaultAway.is_eligible(keep_running, ended, outcome):
+		return false
+	var cap := away_test_cap_override if away_test_cap_override > 0 else VaultAway.CAP_TICKS
+	_away_backup = create_snapshot()
+	_away_meals_before = food_system.meals
+	_away_salvage_before = food_system.salvage
+	_away_alive_before = get_alive_count()
+	_away_report = VaultAway.empty_report()
+	_away_report.away_seconds = maxi(0, away_seconds)
+	_away_report.credited_ticks = mini(ticks, cap)
+	_away_report.capped = ticks >= VaultAway.CAP_TICKS or away_seconds > VaultAway.TIER2_END
+	_away_report.day_from = keep_running_day()
+	_away_running = true
+	user_paused = true
+	_simulation_accumulator = 0.0
+	_dragging_camera = false
+	milestone_claimed.connect(_on_away_milestone_claimed)
+	away_progress.emit(0, int(_away_report.credited_ticks), keep_running_day())
+	if _away_check_stop():
+		_finish_away_catchup()
+	return true
+
+
+func run_away_catchup(ticks: int) -> Dictionary:
+	if not start_away_catchup(ticks):
+		return VaultAway.empty_report()
+	while away_active():
+		_run_away_tick()
+	return _away_report.duplicate(true)
+
+
+func _advance_away_slice() -> void:
+	if not away_active():
+		return
+	# Forced budgets never read the clock. The first tick always runs.
+	var started := Time.get_ticks_usec() if away_ticks_per_frame <= 0 else 0
+	var ran := 0
+	while away_active():
+		_run_away_tick()
+		ran += 1
+		if away_ticks_per_frame > 0:
+			if ran >= away_ticks_per_frame:
+				break
+		elif Time.get_ticks_usec() - started >= 14000:
+			break
+
+
+func _run_away_tick() -> void:
+	var day_before := keep_running_day()
+	_simulation_step(SIMULATION_TICK)
+	_away_report.ran_ticks += 1
+	if keep_running_day() != day_before:
+		away_progress.emit(int(_away_report.ran_ticks), int(_away_report.credited_ticks), keep_running_day())
+	if _away_check_stop() or int(_away_report.ran_ticks) >= int(_away_report.credited_ticks):
+		_finish_away_catchup()
+
+
+func _away_check_stop() -> bool:
+	var crew: Array[Dictionary] = []
+	# Residents lost before the absence are not a replay death.
+	var dead := get_alive_count() < _away_alive_before
+	for resident: VaultResident in residents:
+		if not resident.alive:
+			continue
+		crew.append({
+			"name": resident.resident_name, "alive": true,
+			"food": resident.needs.food, "mood": resident.needs.mood,
+			"health": resident.needs.health,
+		})
+	if not away_test_disable_guard and VaultAway.danger(crew, oxygen_system.is_low()) != "":
+		var detail := VaultAway.danger_detail(crew, oxygen_system.is_low())
+		_away_report.stop = detail.stop
+		_away_report.stop_name = detail.stop_name
+		_away_report.stop_value = detail.stop_value
+	return dead or ended or outcome != "" or str(_away_report.stop) != ""
+
+
+func _on_away_milestone_claimed(id: String, reward: int) -> void:
+	_away_report.claims.append({"id": id, "title": VaultMilestones.title_for(id), "reward": reward})
+	_away_report.claimed_salvage += reward
+
+
+func _finish_away_catchup() -> void:
+	var dead := get_alive_count() < _away_alive_before
+	if dead or ended or outcome != "":
+		apply_snapshot(_away_backup)
+		_away_report.rolled_back = true
+		# Reverted rewards and feasts must not appear as gains on the return card.
+		_away_report.claims.clear()
+		_away_report.claimed_salvage = 0
+		_away_report.feasts = 0
+		player_orders.show_work_priorities(false)
+		tutorial_open = false
+		player_orders.show_briefing(false)
+		player_orders.hide_outcome()
+	_away_report.day_to = keep_running_day()
+	_away_report.meals_delta = food_system.meals - _away_meals_before
+	_away_report.salvage_delta = food_system.salvage - _away_salvage_before
+	_away_report.all_steady = true
+	var lowest := INF
+	for resident: VaultResident in residents:
+		if not resident.alive:
+			continue
+		if resident.needs.mood < lowest:
+			lowest = resident.needs.mood
+			_away_report.lowest_mood = floori(lowest)
+			_away_report.lowest_name = resident.resident_name
+		if resident.needs.mood < 70.0:
+			_away_report.all_steady = false
+	milestone_claimed.disconnect(_on_away_milestone_claimed)
+	milestone_banner_left = 0.0
+	annex_welcome_left = 0.0
+	status_message = ""
+	status_message_left = 0.0
+	status_message = "WELCOME BACK"
+	status_message_left = 4.0
+	user_paused = true
+	_simulation_accumulator = 0.0
+	away_progress.emit(int(_away_report.ran_ticks), int(_away_report.credited_ticks), keep_running_day())
+	_away_running = false
+	_refresh_milestone_status()
+	_save_day_checkpoint()
+	save_game(false)
+	_away_backup = {}
+	away_finished.emit(_away_report.duplicate(true))
 
 
 func records_enabled() -> bool:
@@ -349,6 +542,8 @@ func unlocked_sublevel() -> int:
 
 
 func new_wing() -> void:
+	if away_active():
+		return
 	var rolled := roll_wing_seed()
 	new_game(true, rolled, start_sublevel_for(rolled))
 
@@ -379,6 +574,8 @@ func best_enabled() -> bool:
 
 
 func new_game(show_tutorial := false, start_seed := LEGACY_WING_SEED, start_sublevel := WingRecords.BASE_SUBLEVEL) -> void:
+	if away_active():
+		return
 	var seed_value := clampi(start_seed, LEGACY_WING_SEED, MAX_WING_SEED)
 	var level := WingRecords.BASE_SUBLEVEL if seed_value == LEGACY_WING_SEED else clampi(start_sublevel, WingRecords.DEEPEST_SUBLEVEL, WingRecords.BASE_SUBLEVEL)
 	player_orders.show_work_priorities(false)
@@ -472,6 +669,8 @@ func new_game(show_tutorial := false, start_seed := LEGACY_WING_SEED, start_subl
 
 
 func begin_shift() -> void:
+	if away_active():
+		return
 	if ended or outcome == "death":
 		return
 	tutorial_open = false
@@ -575,7 +774,8 @@ func step_simulation(seconds: float) -> void:
 
 func is_simulation_paused() -> bool:
 	return (
-		user_paused
+		away_active()
+		or user_paused
 		or tutorial_open
 		or ended
 		or outcome == "death"
@@ -584,6 +784,8 @@ func is_simulation_paused() -> bool:
 
 
 func toggle_pause() -> void:
+	if away_active():
+		return
 	if tutorial_open or ended or outcome == "death" or player_orders.is_help_open():
 		return
 	if user_paused and breach_system.phase == BreachSystem.Phase.WARNING and not breach_system.warning_acknowledged:
@@ -593,6 +795,8 @@ func toggle_pause() -> void:
 
 
 func set_speed(speed: int) -> void:
+	if away_active():
+		return
 	if player_orders.is_briefing_open() or outcome == "death":
 		return
 	simulation_speed = clampi(speed, 1, 3)
@@ -604,6 +808,8 @@ func set_speed(speed: int) -> void:
 
 
 func set_tool(tool: String) -> void:
+	if away_active():
+		return
 	# Ended wings have no tool actions; keep outcome guidance or fresh LOAD feedback.
 	if ended:
 		return
@@ -615,6 +821,8 @@ func set_tool(tool: String) -> void:
 
 
 func issue_order(cell: Vector2i) -> bool:
+	if away_active():
+		return false
 	if ended or outcome == "death" or tutorial_open or player_orders.is_help_open() or not map_grid.is_inside(cell):
 		return false
 	if active_tool == "select":
@@ -656,6 +864,13 @@ func issue_order(cell: Vector2i) -> bool:
 
 
 func place_blueprint(kind: int, cell: Vector2i) -> bool:
+	if away_active():
+		return false
+	return _place_blueprint(kind, cell)
+
+
+# The Cook uses the same build path even while player commands are locked.
+func _place_blueprint(kind: int, cell: Vector2i) -> bool:
 	if cell == BreachSystem.HATCH_CELL:
 		status_message = "Keep the marked pressure hatch clear for emergency access."
 		status_message_left = 3.0
@@ -747,6 +962,8 @@ func get_dark_resident_count() -> int:
 
 
 func toggle_lighting_overlay() -> bool:
+	if away_active():
+		return false
 	var visible := lighting_system.toggle_coverage_overlay()
 	status_message = (
 		"LIGHT MAP ON: amber cells are lit; shaded floor is dark."
@@ -758,6 +975,8 @@ func toggle_lighting_overlay() -> bool:
 
 
 func toggle_building_enabled(building_id: int) -> bool:
+	if away_active():
+		return false
 	var building := get_building_by_id(building_id)
 	if building == null or not building.complete or (not building.is_power_consumer() and building.kind != VaultBuilding.Kind.MEDICAL_BED):
 		return false
@@ -793,6 +1012,8 @@ func can_upgrade_building(building_id: int) -> bool:
 
 
 func upgrade_building(building_id: int) -> bool:
+	if away_active():
+		return false
 	if not can_upgrade_building(building_id):
 		return false
 	var building := get_building_by_id(building_id)
@@ -864,6 +1085,12 @@ func can_start_reclamation() -> bool:
 
 # One explicit choice: +18 salvage now, then +18 every 25 s of simulation, 8 times (162 in all).
 func start_reclamation() -> bool:
+	if away_active():
+		return false
+	return _start_reclamation()
+
+
+func _start_reclamation() -> bool:
 	if not can_start_reclamation():
 		return false
 	reclaim_active = true
@@ -942,6 +1169,8 @@ func _idle_start_bunk_count() -> int:
 
 
 func apply_idle_start_bunks() -> bool:
+	if away_active():
+		return false
 	if not idle_start_bunks_pending():
 		return false
 	var cells: Array[Vector2i] = []
@@ -970,6 +1199,8 @@ func idle_start_dismissed() -> bool:
 
 # Dismissal is per profile: the card never comes back, on this wing or any later one.
 func dismiss_idle_start() -> void:
+	if away_active():
+		return
 	var prefs := ConfigFile.new()
 	prefs.load(idle_start_prefs_path)
 	prefs.set_value(IDLE_START_PREFS_SECTION, "dismissed", true)
@@ -985,6 +1216,8 @@ func _idle_start_cell_free(cell: Vector2i) -> bool:
 
 
 func apply_idle_start() -> bool:
+	if away_active():
+		return false
 	if not can_offer_idle_start():
 		return false
 	for piece: Array in IDLE_START_PIECES:
@@ -1005,6 +1238,8 @@ func apply_idle_start() -> bool:
 
 
 func place_idle_start_air() -> bool:
+	if away_active():
+		return false
 	if not idle_start_air_pending():
 		return false
 	if not _idle_start_cell_free(IDLE_START_AIR_CELL) or not place_blueprint(VaultBuilding.Kind.AIR_RECYCLER, IDLE_START_AIR_CELL):
@@ -1033,6 +1268,8 @@ func _check_wing_orders() -> void:
 
 
 func deconstruct_building(building_id: int) -> bool:
+	if away_active():
+		return false
 	var building := get_building_by_id(building_id)
 	if building == null or not building.complete or building.is_emergency_core:
 		return false
@@ -1059,6 +1296,8 @@ func get_resident_by_id(resident_id: int) -> VaultResident:
 
 
 func toggle_resident_draft(resident_id: int) -> bool:
+	if away_active():
+		return false
 	if tutorial_open or ended or outcome == "death" or player_orders.is_help_open() or player_orders.is_work_priorities_open():
 		return false
 	if breach_system.phase == BreachSystem.Phase.WARNING and not breach_system.warning_acknowledged:
@@ -1088,6 +1327,8 @@ func toggle_resident_draft(resident_id: int) -> bool:
 
 
 func issue_selected_resident_context_order(cell: Vector2i) -> bool:
+	if away_active():
+		return false
 	if ended or outcome == "death" or tutorial_open or player_orders.is_help_open() or player_orders.is_work_priorities_open() or not map_grid.is_inside(cell):
 		return false
 	var resident := get_resident_by_id(selected_resident_id)
@@ -1106,6 +1347,8 @@ func issue_context_order(cell: Vector2i) -> bool:
 
 
 func cancel_selected_resident_command() -> bool:
+	if away_active():
+		return false
 	var resident := get_resident_by_id(selected_resident_id)
 	if resident == null or not resident.alive:
 		return false
@@ -1126,6 +1369,8 @@ func cancel_selected_resident_command() -> bool:
 
 
 func select_resident(resident_id: int) -> void:
+	if away_active():
+		return
 	selected_resident_id = resident_id
 	selected_building_id = -1
 	selected_breach = false
@@ -1136,6 +1381,8 @@ func select_resident(resident_id: int) -> void:
 
 
 func select_building(building_id: int) -> void:
+	if away_active():
+		return
 	selected_building_id = building_id
 	selected_resident_id = -1
 	selected_breach = false
@@ -1146,6 +1393,8 @@ func select_building(building_id: int) -> void:
 
 
 func set_work_priority(resident_id: int, work_type: String, priority: int) -> bool:
+	if away_active():
+		return false
 	var resident := get_resident_by_id(resident_id)
 	if resident == null or not resident.set_work_priority(work_type, priority):
 		return false
@@ -1157,6 +1406,8 @@ func set_work_priority(resident_id: int, work_type: String, priority: int) -> bo
 
 
 func cycle_work_priority(resident_id: int, work_type: String) -> int:
+	if away_active():
+		return -1
 	var resident := get_resident_by_id(resident_id)
 	if resident == null or work_type not in VaultResident.WORK_TYPES:
 		return -1
@@ -1169,6 +1420,8 @@ func cycle_work_priority(resident_id: int, work_type: String) -> int:
 
 
 func toggle_work(resident_id: int, work_type: String) -> void:
+	if away_active():
+		return
 	var resident := get_resident_by_id(resident_id)
 	if resident == null or work_type not in VaultResident.WORK_TYPES:
 		return
@@ -1197,6 +1450,8 @@ func get_completed_building_count(kind: int, exclude_core := false) -> int:
 
 
 func save_game(show_message := true, path := "") -> bool:
+	if away_active():
+		return false
 	var result := save_load.save_snapshot(create_snapshot(), save_path if path == "" else path)
 	if show_message:
 		status_message = str(result.message)
@@ -1205,6 +1460,8 @@ func save_game(show_message := true, path := "") -> bool:
 
 
 func load_game(path := "") -> bool:
+	if away_active():
+		return false
 	var result := save_load.load_snapshot(save_path if path == "" else path)
 	status_message = str(result.message)
 	status_message_left = 5.0
@@ -1224,6 +1481,11 @@ func load_game(path := "") -> bool:
 		player_orders.show_outcome(outcome == "win", get_alive_count())
 	else:
 		player_orders.hide_outcome()
+	if VaultAway.is_eligible(keep_running, ended, outcome) and result.snapshot.has(AWAY_KEY):
+		var saved_at := int(result.snapshot[AWAY_KEY].saved_at)
+		var now := _away_now()
+		if saved_at < _away_session_start and now > saved_at:
+			start_away_catchup(VaultAway.ticks_for(now - saved_at), now - saved_at)
 	return true
 
 
@@ -1246,6 +1508,8 @@ func create_snapshot() -> Dictionary:
 	elif idle_start_stage == 2:
 		snapshot[IDLE_START_KEY] = {"version": IDLE_START_VERSION_STEP3, "stage": idle_start_stage}
 	if keep_running:
+		if not ended and outcome == "":
+			snapshot[AWAY_KEY] = {"version": VaultAway.SAVE_VERSION, "saved_at": _away_now()}
 		snapshot[KEEP_RUNNING_KEY] = {"version": KEEP_RUNNING_VERSION, "seconds": keep_running_seconds}
 		snapshot[ANNEX_KEY] = {
 			"version": ANNEX_VERSION,
@@ -1721,6 +1985,9 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			return false
 		if bool(annex.done) and (int(annex.meals) < ANNEX_MEALS or int(annex.salvage) < ANNEX_SALVAGE):
 			return false
+	if snapshot.has(AWAY_KEY):
+		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
+			return false
 	if snapshot.has(MILESTONES_KEY):
 		if not VaultMilestones.is_valid_state(snapshot[MILESTONES_KEY]):
 			return false
@@ -2081,6 +2348,9 @@ func _issue_drafted_move(resident: VaultResident, cell: Vector2i) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if away_active():
+		get_viewport().set_input_as_handled()
+		return
 	if outcome == "death" and (
 		event.is_action_pressed("pause_game")
 		or event.is_action_pressed("cancel_order")
@@ -2107,6 +2377,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if away_active():
+		get_viewport().set_input_as_handled()
+		return
 	if outcome == "death":
 		get_viewport().set_input_as_handled()
 		return
@@ -2191,6 +2464,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func recenter_camera() -> void:
+	if away_active():
+		return
 	var selected := get_resident_by_id(selected_resident_id)
 	if selected != null:
 		world_camera.position = selected.position
@@ -2201,6 +2476,8 @@ func recenter_camera() -> void:
 
 
 func focus_breach() -> void:
+	if away_active():
+		return
 	selected_resident_id = -1
 	selected_building_id = -1
 	selected_breach = true
@@ -2212,6 +2489,8 @@ func focus_breach() -> void:
 
 
 func acknowledge_breach_warning(resume_response: bool) -> void:
+	if away_active():
+		return
 	breach_system.warning_acknowledged = true
 	player_orders.show_breach_warning(false)
 	focus_breach()
@@ -2256,6 +2535,8 @@ func _sync_3d_play_view(force_rebuild := false) -> void:
 ## the terrain; every other tool, and a select click that misses, uses the
 ## terrain-aware hex. Simulation occupancy is never read or changed here.
 func issue_order_at_screen(screen_pos: Vector2) -> bool:
+	if away_active():
+		return false
 	if active_tool == "select" and not (ended or tutorial_open or player_orders.is_help_open()):
 		var hit := get_resident_by_id(map_view_3d.pick_resident_id(screen_pos, residents))
 		if hit != null:
@@ -2378,6 +2659,8 @@ func can_still_win_shift() -> bool:
 
 
 func resume_after_death() -> bool:
+	if away_active():
+		return false
 	# Enforce the same decision for callers that bypass the recap button.
 	if outcome != "death" or not can_still_win_shift():
 		return false
@@ -2392,6 +2675,8 @@ func resume_after_death() -> bool:
 
 
 func _save_day_checkpoint() -> bool:
+	if away_active():
+		return false
 	return bool(save_load.save_snapshot(create_snapshot(), checkpoint_path).ok)
 
 
@@ -2429,6 +2714,8 @@ func can_retry_day_checkpoint() -> bool:
 
 
 func retry_day_checkpoint() -> bool:
+	if away_active():
+		return false
 	var result := day_checkpoint_retry_status()
 	# Callers can bypass the disabled recap button. Refuse before changing any state.
 	if not bool(result.ok):
@@ -2566,6 +2853,9 @@ func _is_supply_cache_snapshot_valid(snapshot: Dictionary) -> bool:
 func _on_day_started(_day: int) -> void:
 	if not ended and outcome != "death":
 		_reveal_supply_cache()
+		# The cache reveal is simulation; the saves and status are not, so a replay skips them.
+		if away_active():
+			return
 		_save_day_checkpoint()
 		save_game(false)
 		if breach_system.is_response_active() or (breach_system.is_sealed() and status_message_left > 0.0):
@@ -2710,6 +3000,8 @@ func can_keep_running() -> bool:
 
 
 func start_keep_running() -> bool:
+	if away_active():
+		return false
 	if not can_keep_running():
 		return false
 	keep_running = true
@@ -2739,10 +3031,13 @@ func _advance_keep_running(delta_seconds: float) -> void:
 	milestone_banner_left = maxf(0.0, milestone_banner_left - delta_seconds)
 	if keep_running_day() != day_before:
 		var fed := _maybe_feast()
+		if away_active() and fed:
+			_away_report.feasts += 1
 		_advance_milestones(fed)
 		_record_progress()
-		_save_day_checkpoint()
-		save_game(false)
+		if not away_active():
+			_save_day_checkpoint()
+			save_game(false)
 
 
 # Keep running owns the seek threshold: 45 while the won vault runs on, the pre-win 35 otherwise.
@@ -2820,6 +3115,8 @@ func _advance_milestones(feast_fired: bool) -> void:
 
 
 func _refresh_milestone_status() -> void:
+	if away_active():
+		return
 	if not milestones_active():
 		_milestone_status = {}
 		return
@@ -2929,6 +3226,8 @@ func comfort_cost() -> int:
 
 
 func apply_comfort() -> bool:
+	if away_active():
+		return false
 	if not comfort_pending():
 		return false
 	var plan := comfort_plan()
@@ -3042,6 +3341,8 @@ func food_plan_gate_open(lead_kind: int = -1) -> bool:
 
 
 func apply_food_plan(lead_kind: int = -1) -> bool:
+	if away_active():
+		return false
 	if not food_plan_gate_open(lead_kind):
 		return false
 	var kinds := food_plan_offer(lead_kind)
@@ -3150,7 +3451,7 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 		cook_auto_episode_used = false
 	var kinds := cook_auto_plan()
 	if kinds.is_empty() and _cook_auto_wants_reclamation():
-		if start_reclamation():
+		if _start_reclamation():
 			cook_auto_started_reclaim = true
 			_cook_auto_reclaim_alert_left = COOK_AUTO_RECLAIM_ALERT_SECONDS
 		kinds = cook_auto_plan()
@@ -3164,7 +3465,7 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 	var placed: Array[int] = []
 	for index in kinds.size():
 		var before := buildings.size()
-		if place_blueprint(kinds[index], cells[index]) and buildings.size() > before:
+		if _place_blueprint(kinds[index], cells[index]) and buildings.size() > before:
 			placed.append(buildings[-1].building_id)
 	if placed.is_empty():
 		return
@@ -3250,6 +3551,8 @@ func cook_reclaim_tappable() -> bool:
 
 
 func toggle_cook_reclamation() -> bool:
+	if away_active():
+		return false
 	if not cook_reclaim_tappable():
 		return false
 	if reclaim_paused:
@@ -3357,6 +3660,8 @@ func annex_progress() -> float:
 
 
 func set_annex_reserve(value: int) -> void:
+	if away_active():
+		return
 	annex_reserve = clampi(value - value % ANNEX_RESERVE_STEP, ANNEX_RESERVE_MIN, ANNEX_RESERVE_MAX)
 
 

@@ -145,6 +145,7 @@ func _test_mode_mismatch(checkpoint_is_endless: bool) -> void:
 	var finite := endless.duplicate(true)
 	finite.erase("keep_running")
 	finite.erase("annex")
+	finite.erase("away")
 	# Both states deliberately have the same completed day clock and identity.
 	# Only the mode differs, so clock ordering cannot hide a missing mode guard.
 	var checkpoint := endless if checkpoint_is_endless else finite
