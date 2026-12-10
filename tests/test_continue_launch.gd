@@ -19,10 +19,12 @@ func _run() -> void:
 	await _frame_case("a keep-running save: CONTINUE is primary, focused, with a one-line summary", _test_offer)
 	await _frame_case("CONTINUE restores the same state as LOAD, away replay and WELCOME BACK included", _test_same_as_load)
 	await _frame_case("NEW SHIFT over a live save confirms; Cancel and ESC keep its bytes; Confirm starts fresh", _test_new_shift)
-	await _frame_case("a finished save offers CONTINUE without an away line and NEW SHIFT needs no confirm", _test_finished_save)
+	await _frame_case("a won save that can still keep running: CONTINUE, no away line, and NEW SHIFT confirms", _test_finished_save)
 	await _frame_case("a death recap with survivors confirms; a lost wing does not", _test_death_and_loss)
 	await _frame_case("invalid or unsupported saves offer no CONTINUE", _test_invalid)
 	await _frame_case("help opened mid-run and a replay's opening keep today's briefing", _test_not_launch)
+	await _frame_case("CONTINUE wears the primary style; NEW SHIFT, LOAD and a no-save BEGIN SHIFT stay plain", _test_primary_style)
+	await _frame_case("the shared test spawn never sees or writes the player's default save", _test_hermetic_spawn)
 	_clear()
 	print("")
 	if _failure_count == 0:
@@ -187,8 +189,25 @@ func _test_same_as_load() -> void:
 	await _layout()
 	via_continue.player_orders.briefing_continue_button.pressed.emit()
 	_assert_true(via_continue.away_active(), "CONTINUE starts the away replay")
-	_finish(via_continue)
+	var hud := via_continue.player_orders
+	var frozen := [hud.clock_label.text, hud.resource_label.text, hud.objective_label.text]
+	var start_day := via_continue.keep_running_day()
+	var slices := 0
+	while via_continue.away_active() and slices < 100:
+		via_continue._advance_away_slice()
+		slices += 1
+		# The live game refreshes the HUD every frame; the open card must keep it frozen.
+		hud.refresh()
+		if via_continue.away_active():
+			_assert_equal([hud.clock_label.text, hud.resource_label.text, hud.objective_label.text], frozen, "slice %d: the HUD holds its pre-replay text while CATCHING UP runs" % slices)
+	_assert_true(via_continue.keep_running_day() > start_day, "the replay moved the vault on (Day %d -> %d)" % [start_day, via_continue.keep_running_day()])
 	await _layout()
+	# Behind WELCOME BACK, before the card closes: the HUD tells the truth.
+	_assert_true(hud.away_panel.visible, "WELCOME BACK is still up")
+	_assert_equal(hud.clock_label.text, hud.keep_running_clock_text(), "the top bar shows the post-replay day")
+	_assert_true(hud.clock_label.text.begins_with("DAY %d" % via_continue.keep_running_day()), "the top bar reads Day %d" % via_continue.keep_running_day())
+	_assert_true(hud.resource_label.text.begins_with("MEALS %d " % via_continue.food_system.meals), "the top bar shows the post-replay meals")
+	_assert_true(hud.clock_label.text != frozen[0], "the day moved on from the pre-replay text")
 	var via_load := _launch(T0 + AWAY, SAVE_B, CHECKPOINT_B)
 	await _layout()
 	_assert_true(via_load.load_game(), "LOAD accepts the same save")
@@ -286,9 +305,22 @@ func _test_finished_save() -> void:
 	var orders := launch.player_orders
 	_assert_true(orders.briefing_continue_button.visible, "a finished save LOAD accepts is still offered")
 	_assert_true(orders.briefing_continue_label.text.ends_with(" · SHIFT WON"), "summary says the shift was won, with no AWAY: %s" % orders.briefing_continue_label.text)
+	var before := _bytes(SAVE)
 	orders.briefing_begin_button.pressed.emit()
-	_assert_false(orders.is_new_shift_confirm_open(), "nothing live to replace: no confirm")
-	_assert_false(orders.is_briefing_open(), "NEW SHIFT starts at once")
+	await _layout()
+	_assert_true(orders.is_new_shift_confirm_open(), "a win that can still keep running asks first")
+	_assert_equal(orders.briefing_confirm_label.text, "Start a new shift? Your Day 7 win can still keep running.", "the confirm says the win can still keep running")
+	_assert_equal(_focus(launch), orders.briefing_confirm_cancel_button, "Cancel is the default over a win")
+	_esc(launch)
+	await _layout()
+	_assert_false(orders.is_new_shift_confirm_open(), "ESC cancels the win confirm")
+	_assert_equal(_bytes(SAVE), before, "Cancel keeps the won save's bytes")
+	orders.briefing_begin_button.pressed.emit()
+	await _layout()
+	orders.briefing_confirm_ok_button.pressed.emit()
+	await _layout()
+	_assert_false(orders.is_briefing_open(), "Confirm starts the new shift")
+	_assert_false(launch.ended, "Confirm starts fresh, not on the win panel")
 	_dispose(launch)
 	_clear()
 
@@ -381,4 +413,57 @@ func _test_not_launch() -> void:
 	_assert_false(orders.briefing_continue_button.visible, "a later opening briefing offers no CONTINUE")
 	_assert_equal(orders.briefing_begin_button.text, "BEGIN SHIFT", "a later opening reads BEGIN SHIFT")
 	_dispose(game)
+	_clear()
+
+
+func _test_primary_style() -> void:
+	_clear()
+	var plain := _launch(T0 + AWAY)
+	await _layout()
+	_assert_false(plain.player_orders.briefing_begin_button.has_theme_stylebox_override("normal"), "no save: BEGIN SHIFT looks as it does today")
+	_dispose(plain)
+	_write_kr_save()
+	var game := _launch(T0 + AWAY)
+	await _layout()
+	var orders := game.player_orders
+	var cont := orders.briefing_continue_button
+	_assert_true(cont.has_theme_stylebox_override("normal"), "CONTINUE has the primary fill")
+	var style := cont.get_theme_stylebox("normal") as StyleBoxFlat
+	_assert_true(style != null and style.border_color == Color("efc56b") and style.border_width_top == 2, "CONTINUE is gold-edged")
+	for button: Button in [orders.briefing_begin_button, orders.briefing_load_button]:
+		_assert_false(button.has_theme_stylebox_override("normal"), "%s stays plain beside CONTINUE" % button.text)
+	_assert_true(orders.briefing_load_button.visible, "LOAD stays on the launch briefing")
+	_dispose(game)
+	_clear()
+
+
+func _test_hermetic_spawn() -> void:
+	_clear()
+	_write_kr_save()
+	var default_paths: Array[String] = [SaveLoad.DEFAULT_PATH, SaveLoad.DEFAULT_PATH + ".bak"]
+	var had := FileAccess.file_exists(SaveLoad.DEFAULT_PATH)
+	var original := _bytes(SaveLoad.DEFAULT_PATH) if had else PackedByteArray()
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SaveLoad.DEFAULT_PATH))
+	var planted := _bytes(SaveLoad.DEFAULT_PATH)
+	var first := _spawn_game()
+	var second := _spawn_game()
+	await _layout()
+	_assert_true(first.save_path != SaveLoad.DEFAULT_PATH and first.checkpoint_path != SaveLoad.CHECKPOINT_PATH, "a spawned test game has its own save and checkpoint paths")
+	_assert_true(first.save_path != second.save_path, "each spawned test game gets a different save path")
+	_assert_false(first.player_orders.briefing_continue_button.visible, "a spawned test game never offers the player's save")
+	first.begin_shift()
+	first.step_simulation(DayCycle.SECONDS_PER_DAY + 1.0)
+	_assert_true(FileAccess.file_exists(first.save_path), "the day autosave lands in the private file")
+	_assert_equal(_bytes(SaveLoad.DEFAULT_PATH), planted, "the player's save is untouched")
+	var private_path := first.save_path
+	_dispose(first)
+	_assert_false(FileAccess.file_exists(private_path), "disposing the game removes its private save")
+	_dispose(second)
+	for path: String in default_paths:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	if had:
+		var file := FileAccess.open(SaveLoad.DEFAULT_PATH, FileAccess.WRITE)
+		file.store_buffer(original)
+		file.close()
 	_clear()

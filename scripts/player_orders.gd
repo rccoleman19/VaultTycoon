@@ -987,8 +987,29 @@ func _build_briefing() -> void:
 	briefing_continue_button.custom_minimum_size.x = 140
 	briefing_continue_button.visible = false
 	briefing_continue_button.pressed.connect(_on_continue_pressed)
+	_style_primary_button(briefing_continue_button)
 	buttons.add_child(briefing_continue_button)
 	_build_new_shift_confirm()
+
+
+# The main door: a gold-edged fill so CONTINUE reads as primary next to the plain NEW SHIFT and LOAD.
+func _style_primary_button(button: Button) -> void:
+	for state: Array in [["normal", Color("3a3020")], ["hover", Color("4c3e26")], ["pressed", Color("2a2218")], ["focus", Color(0, 0, 0, 0)]]:
+		var style := _panel_style(state[1], Color("efc56b"), 2)
+		style.content_margin_left = 10.0
+		style.content_margin_right = 10.0
+		style.content_margin_top = 4.0
+		style.content_margin_bottom = 4.0
+		if state[0] == "focus":
+			style.border_color = Color("fff4d6")
+			style.expand_margin_left = 2.0
+			style.expand_margin_right = 2.0
+			style.expand_margin_top = 2.0
+			style.expand_margin_bottom = 2.0
+		button.add_theme_stylebox_override(state[0], style)
+	button.add_theme_color_override("font_color", Color("ffe3a3"))
+	button.add_theme_color_override("font_hover_color", Color("fff4d6"))
+	button.add_theme_color_override("font_focus_color", Color("fff4d6"))
 
 
 func _build_new_shift_confirm() -> void:
@@ -1251,9 +1272,14 @@ func sync_next_label() -> void:
 
 
 func refresh() -> void:
-	# The HUD keeps its pre-absence text until the return card closes, so nothing flickers behind it.
+	# The HUD holds its pre-absence text while CATCHING UP runs, so nothing flickers behind the card;
+	# _on_away_finished paints it once, and it then holds that post-replay text until the card closes.
 	if is_away_card_open():
 		return
+	_paint_hud()
+
+
+func _paint_hud() -> void:
 	_update_idle_crew_tracking()
 	if game == null or clock_label == null:
 		return
@@ -4719,11 +4745,17 @@ func _on_continue_pressed() -> void:
 
 
 # Any wing that is not finished would be replaced: a shift in progress, a keep-running vault, or a
-# death recap with survivors (ended stays false). A won or lost wing (ended) has nothing live left.
+# death recap with survivors (ended stays false). So would a win that can still KEEP RUNNING. Only a
+# lost wing has nothing left to continue.
 func new_shift_needs_confirm() -> bool:
 	if not is_continue_offered():
 		return false
-	return not bool(_continue_snapshot.get("ended", false))
+	return not bool(_continue_snapshot.get("ended", false)) or continue_can_keep_running()
+
+
+# The saved twin of game.can_keep_running(): won, ended, and not yet kept running.
+func continue_can_keep_running() -> bool:
+	return bool(_continue_snapshot.get("ended", false)) and str(_continue_snapshot.get("outcome", "")) == "win" and not _continue_snapshot.has(VaultGame.KEEP_RUNNING_KEY)
 
 
 func _on_begin_pressed() -> void:
@@ -4738,7 +4770,8 @@ func is_new_shift_confirm_open() -> bool:
 
 
 func _open_new_shift_confirm() -> void:
-	briefing_confirm_label.text = "Start a new shift? Your Day %d vault will be replaced." % continue_day(_continue_snapshot)
+	var day := continue_day(_continue_snapshot)
+	briefing_confirm_label.text = ("Start a new shift? Your Day %d win can still keep running." if continue_can_keep_running() else "Start a new shift? Your Day %d vault will be replaced.") % day
 	briefing_confirm_overlay.visible = true
 	_configure_briefing_focus(true)
 	# Cancel is the default: a stray Enter keeps the vault.
@@ -4989,6 +5022,8 @@ func away_claims_line(claims: Array) -> String:
 func _on_away_finished(report: Dictionary) -> void:
 	if game == null or not game.keep_running:
 		return
+	# One repaint: the top bar and right rail behind WELCOME BACK show the post-replay day and stocks.
+	_paint_hud()
 	away_title.text = "WELCOME BACK"
 	away_subtitle.text = "You were away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
 	away_subtitle.visible = true
