@@ -1463,6 +1463,34 @@ func save_game(show_message := true, path := "") -> bool:
 	return bool(result.ok)
 
 
+# The save LOAD would accept, read without touching the running wing: the same file checks as
+# load_snapshot and the same shape checks apply_snapshot makes before it restores anything.
+# {} when there is no save or LOAD would refuse it.
+func peek_save(path := "") -> Dictionary:
+	var result := save_load.load_snapshot(save_path if path == "" else path)
+	if not bool(result.ok) or not result.get("snapshot") is Dictionary:
+		return {}
+	var snapshot: Dictionary = result.snapshot
+	if not _is_snapshot_shape_valid(snapshot):
+		return {}
+	for data: Variant in snapshot.residents:
+		if data is Dictionary:
+			return snapshot
+	return {}
+
+
+# Seconds the away clock says have passed since a keep-running save, exactly as load_game decides
+# whether to replay; 0 when LOAD would not replay.
+func peek_away_seconds(snapshot: Dictionary) -> int:
+	if not snapshot.has(AWAY_KEY) or not snapshot.has(KEEP_RUNNING_KEY):
+		return 0
+	if not VaultAway.is_eligible(true, bool(snapshot.get("ended", false)), str(snapshot.get("outcome", ""))):
+		return 0
+	var saved_at := int(snapshot[AWAY_KEY].get("saved_at", 0))
+	var now := _away_now()
+	return now - saved_at if saved_at < _away_session_start and now > saved_at else 0
+
+
 func load_game(path := "") -> bool:
 	if away_active():
 		return false
@@ -2363,7 +2391,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if player_orders != null and player_orders.is_briefing_open():
-		if player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
+		# ESC on "Start a new shift?" is Cancel; it never closes the launch briefing itself.
+		if player_orders.is_new_shift_confirm_open() and event.is_action_pressed("cancel_order"):
+			player_orders.cancel_new_shift()
+		elif player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
 			player_orders.show_briefing(false)
 		if event.is_action_pressed("cancel_order") or event.is_action_pressed("pause_game"):
 			get_viewport().set_input_as_handled()

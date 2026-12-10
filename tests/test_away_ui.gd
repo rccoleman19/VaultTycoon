@@ -285,10 +285,9 @@ func _test_fit() -> void:
 		for line: Label in orders.away_lines:
 			if line.visible:
 				_assert_true(line.size.x <= CONTENT_WIDTH + 0.5, "%s: the line keeps the card width" % shape[0])
-				# The stop advice is fixed copy that may wrap to a second row; every other line stays on one.
-				var rows := 2 if line.text.ends_with("Check Next.") else 1
-				_assert_true(line.get_line_count() <= rows, "%s: '%s' fits in %d row(s)" % [shape[0], line.text, rows])
-				_assert_true(rows == 2 or _width(line, line.text) <= CONTENT_WIDTH, "%s: '%s' fits" % [shape[0], line.text])
+				# Every line, the stop fact and its advice included, stays on one row.
+				_assert_true(line.get_line_count() <= 1, "%s: '%s' fits in one row" % [shape[0], line.text])
+				_assert_true(_width(line, line.text) <= CONTENT_WIDTH, "%s: '%s' fits" % [shape[0], line.text])
 		var rect := orders.away_panel.get_global_rect()
 		_assert_true(view.encloses(rect), "%s: the card stays on the 1280x720 screen (%s)" % [shape[0], str(rect)])
 		_assert_true(rect.size.y <= 360.0, "%s: the card stays near 520x300 (%s)" % [shape[0], str(rect.size)])
@@ -307,13 +306,16 @@ func _test_tick_zero_stop() -> void:
 	var game := _running()
 	var orders := game.player_orders
 	game.residents[0].needs.mood = 19.0
+	orders._set_architect_tab("build")
+	_assert_true(orders.architect_panel.visible, "the BUILD palette is open before the absence")
 	var report := game.run_away_catchup(4000)
 	await _layout()
 	_assert_equal(report.ran_ticks, 0, "trouble at tick zero runs nothing")
 	_assert_equal(report.stop, "mood", "the guard names the trouble")
 	_assert_true(_card_open(orders), "a credited load that stops at tick zero still shows the card")
-	var stop_line := "%s ran low on mood (19) on Day %d. Your crew needs you. Check Next." % [game.residents[0].resident_name, game.keep_running_day()]
-	_assert_true(_visible_lines(orders).has(stop_line), "the card shows the immediate stop line")
-	_assert_equal(_visible_lines(orders).size(), 1, "a zero-day stop shows only the stop line")
+	var stop_line := "%s ran low on mood (19) on Day %d." % [game.residents[0].resident_name, game.keep_running_day()]
+	_assert_equal(_visible_lines(orders), [stop_line, "Your crew needs you. Check Next."] as Array[String], "a zero-day stop shows only the stop fact and its advice")
+	_assert_false(orders.architect_panel.visible, "the BUILD palette is hidden under the card")
 	orders.away_stay_button.pressed.emit()
+	_assert_true(orders.architect_panel.visible, "closing the card brings the BUILD palette back")
 	_clean(game)

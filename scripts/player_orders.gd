@@ -7,7 +7,8 @@ const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 const VaultAway := preload("res://scripts/vault_away.gd")
-const AWAY_CARD_LINES := 8
+const AWAY_CARD_LINES := 10
+const AWAY_STOP_ADVICE := "Your crew needs you. Check Next."
 const AWAY_CARD_WIDTH := 520.0
 # 520 less the 24 px side margins and the 3 px border.
 const AWAY_CONTENT_WIDTH := 466.0
@@ -136,6 +137,16 @@ var briefing_panel: PanelContainer
 var briefing_load_button: Button
 var briefing_begin_button: Button
 var briefing_close_button: Button
+var briefing_continue_button: Button
+var briefing_continue_label: Label
+var briefing_confirm_overlay: Control
+var briefing_confirm_label: Label
+var briefing_confirm_cancel_button: Button
+var briefing_confirm_ok_button: Button
+# The save CONTINUE would load ({} when none). Offered only on the launch briefing: until the
+# briefing first closes, through sublevel/perk re-rolls of the opening wing.
+var _continue_snapshot: Dictionary = {}
+var _launch_offer := true
 var briefing_tips_label: Label
 # Records + ladder C6: the opening briefing's sublevel stepper (only once a deeper sublevel is
 # unlocked) and the rolled wing's record line.
@@ -169,6 +180,7 @@ var _outcome_recap_row: HBoxContainer
 var away_panel: PanelContainer
 var away_title: Label
 var away_subtitle: Label
+var _away_hid_architect := false
 var away_bar: ProgressBar
 var away_day_label: Label
 var away_lines: Array[Label] = []
@@ -942,6 +954,15 @@ func _build_briefing() -> void:
 	briefing_tips_label.add_theme_color_override("font_color", Color("8faeb7"))
 	briefing_tips_label.add_theme_font_size_override("font_size", 13)
 	shell.add_child(briefing_tips_label)
+	briefing_continue_label = Label.new()
+	briefing_continue_label.name = "ContinueSummary"
+	briefing_continue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	briefing_continue_label.add_theme_font_size_override("font_size", 14)
+	briefing_continue_label.add_theme_color_override("font_color", Color("efc56b"))
+	briefing_continue_label.clip_text = true
+	briefing_continue_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	briefing_continue_label.visible = false
+	shell.add_child(briefing_continue_label)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_theme_constant_override("separation", 8)
@@ -958,8 +979,64 @@ func _build_briefing() -> void:
 	briefing_begin_button = Button.new()
 	briefing_begin_button.text = "BEGIN SHIFT"
 	briefing_begin_button.custom_minimum_size.x = 140
-	briefing_begin_button.pressed.connect(func() -> void: game.begin_shift())
+	briefing_begin_button.pressed.connect(_on_begin_pressed)
 	buttons.add_child(briefing_begin_button)
+	briefing_continue_button = Button.new()
+	briefing_continue_button.name = "ContinueButton"
+	briefing_continue_button.text = "CONTINUE"
+	briefing_continue_button.custom_minimum_size.x = 140
+	briefing_continue_button.visible = false
+	briefing_continue_button.pressed.connect(_on_continue_pressed)
+	buttons.add_child(briefing_continue_button)
+	_build_new_shift_confirm()
+
+
+func _build_new_shift_confirm() -> void:
+	briefing_confirm_overlay = Control.new()
+	briefing_confirm_overlay.name = "NewShiftConfirm"
+	briefing_confirm_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	briefing_confirm_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	briefing_confirm_overlay.visible = false
+	briefing_overlay.add_child(briefing_confirm_overlay)
+	var scrim := ColorRect.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.02, 0.04, 0.05, 0.6)
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	briefing_confirm_overlay.add_child(scrim)
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -210.0
+	panel.offset_right = 210.0
+	panel.offset_top = -62.0
+	panel.offset_bottom = 62.0
+	panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), 3))
+	briefing_confirm_overlay.add_child(panel)
+	var margin := MarginContainer.new()
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, 16)
+	panel.add_child(margin)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	margin.add_child(content)
+	briefing_confirm_label = Label.new()
+	briefing_confirm_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	briefing_confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	briefing_confirm_label.custom_minimum_size.x = 380
+	content.add_child(briefing_confirm_label)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	content.add_child(row)
+	briefing_confirm_cancel_button = Button.new()
+	briefing_confirm_cancel_button.name = "NewShiftCancel"
+	briefing_confirm_cancel_button.text = "CANCEL [ESC]"
+	briefing_confirm_cancel_button.pressed.connect(cancel_new_shift)
+	row.add_child(briefing_confirm_cancel_button)
+	briefing_confirm_ok_button = Button.new()
+	briefing_confirm_ok_button.name = "NewShiftConfirmButton"
+	briefing_confirm_ok_button.text = "START NEW SHIFT"
+	briefing_confirm_ok_button.pressed.connect(_confirm_new_shift)
+	row.add_child(briefing_confirm_ok_button)
 
 
 func _build_outcome() -> void:
@@ -3742,7 +3819,7 @@ func _refresh_alerts(step: Dictionary) -> void:
 	# A claim leads the Eko welcome: the welcome folding into "+1 more" loses less than a claim would.
 	var milestone_notice := game.milestones_active() and game.milestone_banner_left > 0.0 and not outcome_panel.visible
 	if milestone_notice:
-		alerts.append(milestone_claim_display(str(game.milestone_status().last_claim_text), game.milestone_last_claim_late))
+		alerts.append(milestone_alert_display(str(game.milestone_status().last_claim_text), game.milestone_last_claim_late))
 	var welcome_notice := game.keep_running and game.annex_welcome_left > 0.0 and game.annex_resident() != null
 	if welcome_notice:
 		alerts.append(ANNEX_TEXT.welcome % game.annex_resident().resident_name.to_upper())
@@ -4515,6 +4592,9 @@ func show_briefing(visible: bool, opening := false) -> void:
 	# A replay's opening briefing hides LOAD: the checkpoint belongs to the run the player just ended.
 	if briefing_load_button != null:
 		briefing_load_button.visible = not (opening and _replay_opening)
+	if not visible and was_visible:
+		_launch_offer = false
+	_refresh_continue_offer(visible and opening)
 	_refresh_sublevel_stepper()
 	if visible:
 		show_work_priorities(false)
@@ -4527,6 +4607,13 @@ func show_briefing(visible: bool, opening := false) -> void:
 
 func _briefing_focus_controls(opening: bool) -> Array[Control]:
 	var controls: Array[Control] = []
+	if is_new_shift_confirm_open():
+		controls.append(briefing_confirm_cancel_button)
+		controls.append(briefing_confirm_ok_button)
+		return controls
+	# With a save on offer, CONTINUE leads and NEW SHIFT follows it.
+	if opening and is_continue_offered():
+		controls.append(briefing_continue_button)
 	var primary: Button = briefing_begin_button if opening else briefing_close_button
 	if primary != null and primary.visible and not primary.disabled:
 		controls.append(primary)
@@ -4565,6 +4652,111 @@ func _focus_first_briefing_control(opening: bool) -> void:
 	var controls := _briefing_focus_controls(opening)
 	if not controls.is_empty():
 		controls[0].grab_focus()
+
+
+# Launch briefing only (not a replay's opening, not help mid-run): a save LOAD accepts makes
+# CONTINUE the primary button with a one-line summary, and BEGIN SHIFT becomes NEW SHIFT.
+func _refresh_continue_offer(opening: bool) -> void:
+	if briefing_continue_button == null:
+		return
+	_continue_snapshot = game.peek_save() if opening and _launch_offer and not _replay_opening else {}
+	var offered := not _continue_snapshot.is_empty()
+	briefing_continue_button.visible = offered
+	briefing_continue_label.visible = offered
+	briefing_continue_label.text = continue_summary(_continue_snapshot) if offered else ""
+	briefing_begin_button.text = "NEW SHIFT" if offered else "BEGIN SHIFT"
+	if not offered:
+		_close_new_shift_confirm()
+
+
+func is_continue_offered() -> bool:
+	return briefing_continue_button != null and briefing_continue_button.visible
+
+
+# "WING 05-0008 · DAY 9 · KEEP RUNNING · AWAY 3h 12m" from fields the save already has.
+func continue_summary(snapshot: Dictionary) -> String:
+	if snapshot.is_empty():
+		return ""
+	var parts: Array[String] = ["WING %s" % wing_id(game._snapshot_wing_seed(snapshot), game._snapshot_sublevel(snapshot))]
+	parts.append("DAY %d" % continue_day(snapshot))
+	var ended := bool(snapshot.get("ended", false))
+	var outcome := str(snapshot.get("outcome", ""))
+	if outcome == "death":
+		parts.append("VAULT LOST")
+	elif snapshot.has(VaultGame.KEEP_RUNNING_KEY):
+		parts.append("KEEP RUNNING")
+	elif ended:
+		parts.append("SHIFT WON")
+	else:
+		parts.append("SHIFT IN PROGRESS")
+	var away := game.peek_away_seconds(snapshot)
+	if away > 0:
+		parts.append("AWAY %s" % VaultAway.format_away(away))
+	return " · ".join(parts)
+
+
+# The day the HUD shows once the save is loaded: keep running counts on from Day 8.
+func continue_day(snapshot: Dictionary) -> int:
+	if snapshot.has(VaultGame.KEEP_RUNNING_KEY):
+		var seconds := float(snapshot[VaultGame.KEEP_RUNNING_KEY].get("seconds", 0.0))
+		return DayCycle.DAYS_TO_SURVIVE + 1 + floori(seconds / DayCycle.SECONDS_PER_DAY)
+	var day: Variant = snapshot.get("day", {})
+	return int(day.get("current_day", 1)) if day is Dictionary else 1
+
+
+func _on_continue_pressed() -> void:
+	if not is_continue_offered():
+		return
+	# The same door as LOAD: away replay and WELCOME BACK come from load_game itself.
+	if not game.load_game():
+		# The save changed under us; fall back to today's launch briefing.
+		_refresh_continue_offer(_briefing_is_opening)
+		_configure_briefing_focus(_briefing_is_opening)
+		_focus_first_briefing_control(_briefing_is_opening)
+
+
+# A shift in progress or a keep-running vault would be replaced; a finished or lost one would not.
+func new_shift_needs_confirm() -> bool:
+	if not is_continue_offered():
+		return false
+	return not bool(_continue_snapshot.get("ended", false)) and str(_continue_snapshot.get("outcome", "")) == ""
+
+
+func _on_begin_pressed() -> void:
+	if new_shift_needs_confirm():
+		_open_new_shift_confirm()
+		return
+	game.begin_shift()
+
+
+func is_new_shift_confirm_open() -> bool:
+	return briefing_confirm_overlay != null and briefing_confirm_overlay.visible
+
+
+func _open_new_shift_confirm() -> void:
+	briefing_confirm_label.text = "Start a new shift? Your Day %d vault will be replaced." % continue_day(_continue_snapshot)
+	briefing_confirm_overlay.visible = true
+	_configure_briefing_focus(true)
+	# Cancel is the default: a stray Enter keeps the vault.
+	briefing_confirm_cancel_button.grab_focus()
+
+
+func _close_new_shift_confirm() -> void:
+	if briefing_confirm_overlay != null:
+		briefing_confirm_overlay.visible = false
+
+
+func cancel_new_shift() -> void:
+	if not is_new_shift_confirm_open():
+		return
+	_close_new_shift_confirm()
+	_configure_briefing_focus(true)
+	briefing_begin_button.grab_focus()
+
+
+func _confirm_new_shift() -> void:
+	_close_new_shift_confirm()
+	game.begin_shift()
 
 
 func open_help() -> void:
@@ -4682,6 +4874,10 @@ func _fit_away_card() -> void:
 
 func _show_away_card() -> void:
 	_fit_away_card()
+	# The BUILD palette would show through under the card; hide it until the card closes.
+	if architect_panel.visible:
+		_away_hid_architect = true
+		architect_panel.visible = false
 	away_panel.visible = true
 	_away_backdrop.visible = true
 
@@ -4717,6 +4913,7 @@ const AWAY_LINE_STYLES := {
 	"claims": [15, Color("efc56b")],
 	"body": [15, Color("c9d3d6")],
 	"stop": [15, Color("efa35a")],
+	"loss": [16, Color("efa35a")],
 	"hint": [13, Color("8faeb7")],
 }
 
@@ -4732,12 +4929,18 @@ func away_summary(report: Dictionary) -> Array:
 	if days > 0:
 		lines.append(["Your vault ran %d day%s while you were away" % [days, "" if days == 1 else "s"], "lead"])
 		lines.append(["Day %d → Day %d" % [int(report.day_from), int(report.day_to)], "muted"])
+		# Gains read green; a loss reads in the warning tone on its own line, never as a reward.
 		var gains: Array[String] = []
+		var losses: Array[String] = []
 		for pair: Array in [[int(report.get("meals_delta", 0)), "meals"], [int(report.get("salvage_delta", 0)), "salvage"]]:
-			if int(pair[0]) != 0:
-				gains.append("%s%d %s" % ["+" if int(pair[0]) > 0 else "", int(pair[0]), pair[1]])
+			if int(pair[0]) > 0:
+				gains.append("+%d %s" % [int(pair[0]), pair[1]])
+			elif int(pair[0]) < 0:
+				losses.append("%d %s" % [int(pair[0]), pair[1]])
 		if not gains.is_empty():
 			lines.append([" · ".join(gains), "reward"])
+		if not losses.is_empty():
+			lines.append([" · ".join(losses), "loss"])
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
@@ -4751,10 +4954,12 @@ func away_summary(report: Dictionary) -> Array:
 				lines.append(["Lowest mood: %s %d" % [str(report.get("lowest_name", "")), int(report.get("lowest_mood", 0))], "body"])
 	if not stop.is_empty():
 		var day := int(report.get("day_to", 0))
+		# The fact and the advice are separate rows, so the advice never wraps "Next." onto a row alone.
 		if stop == "oxygen":
-			lines.append(["The air ran low on Day %d. Your crew needs you. Check Next." % day, "stop"])
+			lines.append(["The air ran low on Day %d." % day, "stop"])
 		else:
-			lines.append(["%s ran low on %s (%d) on Day %d. Your crew needs you. Check Next." % [str(report.get("stop_name", "")), stop, int(report.get("stop_value", 0)), day], "stop"])
+			lines.append(["%s ran low on %s (%d) on Day %d." % [str(report.get("stop_name", "")), stop, int(report.get("stop_value", 0)), day], "stop"])
+		lines.append([AWAY_STOP_ADVICE, "stop"])
 	if bool(report.get("capped", false)):
 		lines.append([AWAY_CAP_TEXT, "hint"])
 	return lines
@@ -4803,6 +5008,9 @@ func _on_away_finished(report: Dictionary) -> void:
 func _close_away_card(resume: bool) -> void:
 	away_panel.visible = false
 	_away_backdrop.visible = false
+	if _away_hid_architect:
+		_away_hid_architect = false
+		architect_panel.visible = true
 	_away_shown_day = -1
 	game.acknowledge_away(resume)
 	refresh()
@@ -5658,7 +5866,8 @@ func _salvage_survival_candidates() -> Array[int]:
 	return candidates
 
 
-# Raw the trays have produced that Cook has not used: stored plus hauled-but-not-delivered.
+# Raw the trays have produced that Cook has not used: stored, plus every hauling job's raw, both
+# harvested raw still waiting at a tray for a hauler and raw a hauler is carrying.
 # Stored raw alone dips by the load every time a hauler is mid-trip, so a pile Cook cannot keep up
 # with read short of NUDGE_RAW_PILE until one delivery happened to land on it (05 s8: 8 s after
 # the pile was there; 05 s1234: 1 s), and Next named the second Nutrient Station that much late.
@@ -6839,6 +7048,15 @@ func _build_milestones_card(parent: Control) -> void:
 
 
 # "MILESTONE · DAY 20 · +20 salvage" gains "(late)" after its title when it was claimed after its day.
+# The alert rail is ~284 px: "MILESTONE · DAY 20 (late) · +20 salvage" wrapped there. A late banner
+# swaps the reward's unit for the marker instead ("MILESTONE · DAY 20 · +20 (late)"); the card and
+# command bar keep the full milestone_claim_display text.
+func milestone_alert_display(text: String, late: bool) -> String:
+	if late and text.ends_with(" salvage") and text.rfind(" · +") >= 0:
+		return text.trim_suffix(" salvage") + " (late)"
+	return milestone_claim_display(text, late)
+
+
 func milestone_claim_display(text: String, late: bool) -> String:
 	var reward_at := text.rfind(" · +")
 	if not late or reward_at < 0:

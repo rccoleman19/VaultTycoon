@@ -167,7 +167,10 @@ func _test_welcome_copy() -> void:
 		"Time away beyond 3 h isn't counted.",
 	] as Array[String], "one day, no rewards line at all, the cap hint last")
 	lines = await _show(orders, _report({"meals_delta": -12}))
-	_assert_true(lines.has("-12 meals · +45 salvage"), "a loss keeps its sign")
+	_assert_true(lines.has("+45 salvage") and lines.has("-12 meals"), "a loss keeps its sign, on its own line")
+	var loss_label := orders.away_lines[lines.find("-12 meals")]
+	_assert_equal(loss_label.get_theme_color("font_color"), orders.AWAY_LINE_STYLES.loss[1], "a loss reads in the warning tone")
+	_assert_true(loss_label.get_theme_color("font_color") != orders.AWAY_LINE_STYLES.reward[1], "a loss never reads reward green")
 	for line: String in _visible_lines(orders):
 		_assert_false(line.contains("->"), "'%s' uses an arrow, not ->" % line)
 		_assert_false(line.contains("+0 "), "'%s' has no +0" % line)
@@ -187,19 +190,20 @@ func _test_stop_copy() -> void:
 	var orders := game.player_orders
 	await _layout()
 	var lines := await _show(orders, _report({"day_from": 14, "day_to": 15, "stop": "food", "stop_name": "Ari", "stop_value": 14}))
-	_assert_true(lines.has("Ari ran low on food (14) on Day 15. Your crew needs you. Check Next."), "the stop names Ari, food, 14 and Day 15")
+	_assert_true(lines.has("Ari ran low on food (14) on Day 15."), "the stop names Ari, food, 14 and Day 15")
+	_assert_equal(lines[lines.find("Ari ran low on food (14) on Day 15.") + 1], "Your crew needs you. Check Next.", "the advice follows on its own row")
 	_assert_false(lines.has("The crew are doing well"), "a stop replaces the crew line")
-	var stop_label := orders.away_lines[lines.find("Ari ran low on food (14) on Day 15. Your crew needs you. Check Next.")]
-	_assert_true(stop_label.get_line_count() <= 2, "the stop advice takes at most two rows")
+	for text: String in ["Ari ran low on food (14) on Day 15.", "Your crew needs you. Check Next."]:
+		_assert_equal(orders.away_lines[lines.find(text)].get_line_count(), 1, "'%s' stays on one row; Next. never wraps alone" % text)
 	lines = await _show(orders, _report({"day_from": 14, "day_to": 16, "stop": "oxygen"}))
-	_assert_true(lines.has("The air ran low on Day 16. Your crew needs you. Check Next."), "an oxygen stop names the air")
+	_assert_true(lines.has("The air ran low on Day 16.") and lines.has("Your crew needs you. Check Next."), "an oxygen stop names the air")
 	# The real guard at tick zero: the resident's actual name, stat and value.
 	orders._close_away_card(false)
 	game.residents[1].needs.food = 14.0
 	var report := game.run_away_catchup(4000)
 	await _layout()
 	_assert_equal(report.ran_ticks, 0, "trouble at tick zero runs nothing")
-	_assert_equal(_visible_lines(orders), ["%s ran low on food (14) on Day %d. Your crew needs you. Check Next." % [game.residents[1].resident_name, game.keep_running_day()]] as Array[String], "the real stop shows the real resident, value and day alone")
+	_assert_equal(_visible_lines(orders), ["%s ran low on food (14) on Day %d." % [game.residents[1].resident_name, game.keep_running_day()], "Your crew needs you. Check Next."] as Array[String], "the real stop shows the real resident, value and day alone")
 	orders.away_stay_button.pressed.emit()
 	_clean(game)
 
@@ -264,7 +268,10 @@ func _test_late_label() -> void:
 	orders.refresh()
 	await _layout()
 	var late := "MILESTONE · DAY 30 (late) · +30 salvage"
-	_assert_true(orders.alert_list.has(late), "the late banner reads (late) after the title")
+	_assert_true(orders.alert_list.has("MILESTONE · DAY 30 · +30 (late)"), "the late banner trades the unit for (late)")
+	var font := orders.alert_label.get_theme_font("font")
+	var font_size := orders.alert_label.get_theme_font_size("font_size")
+	_assert_true(font.get_string_size("MILESTONE · DAY 30 · +30 (late)", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= orders.alert_label.size.x, "the late banner fits the alert line without wrapping")
 	_assert_equal(orders.milestones_last_claim_label.text, late, "the card's last claim reads (late)")
 	_assert_equal(orders.tool_status.text, "SELECT // " + late, "the command bar reads (late)")
 	_assert_equal(game.milestone_last_claim_text, "MILESTONE · DAY 30 · +30 salvage", "the game's own text stays unchanged")
