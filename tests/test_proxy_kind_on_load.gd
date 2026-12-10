@@ -10,7 +10,7 @@ const SAVE_KINDS := "user://headless_proxy_kind_all.json"
 const SWAP_CELL := Vector2i(20, 12)
 const RUBBLE_CELL := Vector2i(21, 17)
 const OTHER_RUBBLE_CELL := Vector2i(24, 17)
-const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 16), Vector2i(26, 15)]
+const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 16), Vector2i(26, 15), Vector2i(26, 18)]
 const STARTING_KINDS := [VaultBuilding.Kind.GENERATOR, VaultBuilding.Kind.LAMP, VaultBuilding.Kind.STOCKPILE]
 const STARTING_CELLS := [Vector2i(24, 15), Vector2i(22, 14), Vector2i(19, 17)]
 
@@ -34,6 +34,20 @@ func _paused_game() -> VaultGame:
 	game.begin_shift()
 	game.user_paused = true
 	return game
+
+
+func _keep_running(game: VaultGame) -> void:
+	game.day_cycle.deserialize({"elapsed_seconds": 70.0, "current_day": 2, "completed": false})
+	game.breach_system.advance(0.0, 70.0)
+	game.breach_system.patch_delivered = BreachSystem.PATCH_COST
+	game.breach_system.apply_patch_work(100.0)
+	game.job_system.rebuild_from_state()
+	game.day_cycle.deserialize({"elapsed_seconds": 279.5, "current_day": 7, "completed": false})
+	game.oxygen_system.oxygen = 100.0
+	game.user_paused = false
+	game.step_simulation(1.0)
+	_assert_true(game.start_keep_running(), "fixture: the wing is won and keeps running")
+	game.user_paused = true
 
 
 func _restart(game: VaultGame) -> void:
@@ -166,6 +180,8 @@ func _test_all_kinds_swap() -> void:
 	var kinds: Array = VaultBuilding.Kind.values()
 	_assert_equal(kinds.size(), KIND_CELLS.size(), "fixture: one cell per fixture kind")
 	var game := _paused_game()
+	# A Reclaimer exists only in a kept-running vault: win and keep running before placing it.
+	_keep_running(game)
 	var saved_ids: Array[int] = []
 	for i in kinds.size():
 		saved_ids.append(_add_completed_building(game, kinds[i], KIND_CELLS[i]).building_id)

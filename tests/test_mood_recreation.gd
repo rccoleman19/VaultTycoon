@@ -267,7 +267,7 @@ func _test_console_power_contract() -> void:
 	var shed_order := game.power_grid.get_shed_order(game.buildings)
 	_assert_equal(shed_order[0].building_id, console.building_id, "documented shed order starts with recreation")
 	_assert_equal(shed_order[1].building_id, grow_tray.building_id, "grow trays shed after recreation")
-	_assert_true(game.power_grid.get_shed_order_text().begins_with("Rec Consoles -> Grow Trays"), "power help documents the new first-shed tier")
+	_assert_true(game.power_grid.get_shed_order_text().begins_with("Reclaimers -> Rec Consoles -> Grow Trays"), "power help documents the new first-shed tier")
 	_dispose(game)
 
 

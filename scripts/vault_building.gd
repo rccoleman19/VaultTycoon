@@ -1,7 +1,7 @@
 class_name VaultBuilding
 extends Node2D
 
-enum Kind { BED, LAMP, GENERATOR, GROW_TRAY, KITCHEN, STOCKPILE, AIR_RECYCLER, RECREATION_CONSOLE, MEDICAL_BED }
+enum Kind { BED, LAMP, GENERATOR, GROW_TRAY, KITCHEN, STOCKPILE, AIR_RECYCLER, RECREATION_CONSOLE, MEDICAL_BED, RECLAIMER }
 enum PowerPriority { CRITICAL, HIGH, NORMAL, LOW, OPTIONAL }
 
 const KIND_NAMES := {
@@ -14,6 +14,7 @@ const KIND_NAMES := {
 	Kind.AIR_RECYCLER: "Air Recycler",
 	Kind.RECREATION_CONSOLE: "Rec Console",
 	Kind.MEDICAL_BED: "Medical Bed",
+	Kind.RECLAIMER: "Reclaimer",
 }
 const COSTS := {
 	Kind.BED: 8,
@@ -25,6 +26,7 @@ const COSTS := {
 	Kind.AIR_RECYCLER: 14,
 	Kind.RECREATION_CONSOLE: 8,
 	Kind.MEDICAL_BED: 8,
+	Kind.RECLAIMER: 20,
 }
 const POWER_DEMAND := {
 	Kind.BED: 0,
@@ -36,6 +38,7 @@ const POWER_DEMAND := {
 	Kind.AIR_RECYCLER: 3,
 	Kind.RECREATION_CONSOLE: 1,
 	Kind.MEDICAL_BED: 0,
+	Kind.RECLAIMER: 3,
 }
 const POWER_PRIORITY_NAMES := {
 	PowerPriority.CRITICAL: "CRITICAL",
@@ -70,7 +73,13 @@ const CHARGE_MK2_COST := 18
 const CHARGE_MK2_OUTPUT := 10
 const AIR_MK2_COST := 18
 const AIR_MK2_POWER := 2
-const UPGRADABLE_KINDS := [Kind.GROW_TRAY, Kind.GENERATOR, Kind.AIR_RECYCLER]
+# Reclaimer (post-win only): +1 salvage per RECLAIM_SECONDS while powered; Mk II is open to every
+# kept-running vault. At most RECLAIMER_CAP per vault, blueprints included (game.gd enforces it).
+const RECLAIM_SECONDS := 8.0
+const RECLAIMER_MK2_COST := 24
+const RECLAIMER_MK2_SECONDS := 5.0
+const RECLAIMER_CAP := 4
+const UPGRADABLE_KINDS := [Kind.GROW_TRAY, Kind.GENERATOR, Kind.AIR_RECYCLER, Kind.RECLAIMER]
 var upgrade_tier := UPGRADE_TIER_BASE
 
 
@@ -104,12 +113,19 @@ func get_upgrade_cost() -> int:
 			return CHARGE_MK2_COST
 		Kind.AIR_RECYCLER:
 			return AIR_MK2_COST
+		Kind.RECLAIMER:
+			return RECLAIMER_MK2_COST
 	return 0
 
 
 # Seconds per raw food for this tray; Mk I keeps FoodSystem.GROW_SECONDS.
 func get_grow_seconds() -> float:
 	return GROW_MK2_SECONDS if upgrade_tier >= UPGRADE_TIER_MAX else FoodSystem.GROW_SECONDS
+
+
+# Seconds per salvage for this Reclaimer.
+func get_reclaim_seconds() -> float:
+	return RECLAIMER_MK2_SECONDS if upgrade_tier >= UPGRADE_TIER_MAX else RECLAIM_SECONDS
 
 
 func get_cost() -> int:
@@ -153,6 +169,11 @@ func get_power_priority() -> PowerPriority:
 	return PowerPriority.OPTIONAL if shed_first else get_default_power_priority(kind)
 
 
+# Reclaimers shed ahead of Rec Consoles (and every other fixture) inside their OPTIONAL tier.
+func sheds_ahead_in_tier() -> bool:
+	return kind == Kind.RECLAIMER
+
+
 static func get_default_power_priority(building_kind: int) -> PowerPriority:
 	match building_kind:
 		Kind.AIR_RECYCLER: return PowerPriority.CRITICAL
@@ -160,6 +181,7 @@ static func get_default_power_priority(building_kind: int) -> PowerPriority:
 		Kind.KITCHEN: return PowerPriority.NORMAL
 		Kind.GROW_TRAY: return PowerPriority.LOW
 		Kind.RECREATION_CONSOLE: return PowerPriority.OPTIONAL
+		Kind.RECLAIMER: return PowerPriority.OPTIONAL
 	return PowerPriority.NORMAL
 
 
@@ -274,6 +296,9 @@ func _draw() -> void:
 			draw_rect(Rect2(-6, -5, 12, 7), screen_color)
 			draw_circle(Vector2(-4, 7), 1.5, Color("efc56b"))
 			draw_circle(Vector2(4, 7), 1.5, Color("8faeb7"))
+		Kind.RECLAIMER:
+			draw_rect(Rect2(-8, -7, 16, 14), Color("8a6a2e"))
+			draw_rect(Rect2(-5, -4, 10, 8), Color("efc56b") if powered else Color("6b5a35"))
 	if get_base_power_demand() > 0 and manually_disabled:
 		draw_rect(rect.grow(-3.0), Color(0.11, 0.16, 0.18, 0.68))
 		draw_line(Vector2(-6, 0), Vector2(6, 0), Color("8faeb7"), 2.0)
@@ -292,4 +317,5 @@ func _kind_color() -> Color:
 		Kind.STOCKPILE: return Color("b78b52")
 		Kind.AIR_RECYCLER: return Color("8fcbd3")
 		Kind.RECREATION_CONSOLE: return Color("b48ac4")
+		Kind.RECLAIMER: return Color("efc56b")
 	return Color.WHITE

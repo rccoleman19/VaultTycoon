@@ -115,6 +115,7 @@ const BUILD_KIND_BY_TOOL := {
 	"air": VaultBuilding.Kind.AIR_RECYCLER,
 	"rec": VaultBuilding.Kind.RECREATION_CONSOLE,
 	"medical": VaultBuilding.Kind.MEDICAL_BED,
+	"reclaim": VaultBuilding.Kind.RECLAIMER,
 }
 
 const _SNAPSHOT_INT := 0
@@ -319,6 +320,7 @@ func _ready() -> void:
 	map_grid.rubble_created.connect(_on_rubble_created)
 	map_grid.dig_orders_removed.connect(_on_dig_orders_removed)
 	food_system.raw_food_produced.connect(_on_raw_food_produced)
+	food_system.salvage_reclaimed.connect(_on_salvage_reclaimed)
 	day_cycle.day_started.connect(_on_day_started)
 	power_grid.brownout_started.connect(_on_power_brownout_started)
 	power_grid.brownout_cleared.connect(_on_power_brownout_cleared)
@@ -472,6 +474,12 @@ func _away_check_stop() -> bool:
 	return dead or ended or outcome != "" or str(_away_report.stop) != ""
 
 
+# The away report counts only Reclaimer deposits made during the replay.
+func _on_salvage_reclaimed(_source_cell: Vector2i, amount: int) -> void:
+	if _away_running:
+		_away_report.reclaimed_salvage += amount
+
+
 func _on_away_milestone_claimed(id: String, reward: int) -> void:
 	_away_report.claims.append({"id": id, "title": VaultMilestones.title_for(id), "reward": reward})
 	_away_report.claimed_salvage += reward
@@ -486,6 +494,7 @@ func _finish_away_catchup() -> void:
 		_away_report.claims.clear()
 		_away_report.claimed_salvage = 0
 		_away_report.feasts = 0
+		_away_report.reclaimed_salvage = 0
 		player_orders.show_work_priorities(false)
 		tutorial_open = false
 		player_orders.show_briefing(false)
@@ -817,7 +826,9 @@ func set_tool(tool: String) -> void:
 	# Ended wings have no tool actions; keep outcome guidance or fresh LOAD feedback.
 	if ended:
 		return
-	active_tool = tool if tool in ["select", "dig", "cancel", "bed", "lamp", "generator", "grow", "kitchen", "stockpile", "air", "rec", "medical", "zone"] else "select"
+	active_tool = tool if tool in ["select", "dig", "cancel", "bed", "lamp", "generator", "grow", "kitchen", "stockpile", "air", "rec", "medical", "reclaim", "zone"] else "select"
+	if active_tool == "reclaim" and not reclaimer_placeable():
+		active_tool = "select"
 	status_message = _tool_help(active_tool)
 	status_message_left = 4.0
 	map_grid.preview_tool = active_tool
@@ -887,6 +898,15 @@ func _place_blueprint(kind: int, cell: Vector2i) -> bool:
 		status_message = "That floor tile is already occupied."
 		status_message_left = 3.0
 		return false
+	if kind == VaultBuilding.Kind.RECLAIMER:
+		if not reclaimer_placeable():
+			status_message = "Reclaimers open once the vault keeps running after the win."
+			status_message_left = 3.0
+			return false
+		if get_reclaimer_count() >= VaultBuilding.RECLAIMER_CAP:
+			status_message = "The vault holds at most %d Reclaimers (blueprints count)." % VaultBuilding.RECLAIMER_CAP
+			status_message_left = 3.0
+			return false
 	map_grid.clear_stockpile(cell)
 	var building := VaultBuilding.new()
 	building_root.add_child(building)
@@ -897,6 +917,19 @@ func _place_blueprint(kind: int, cell: Vector2i) -> bool:
 	status_message = "%s blueprint placed (%d salvage)." % [building.get_display_name(), building.get_cost()]
 	status_message_left = 3.0
 	return true
+
+
+func reclaimer_placeable() -> bool:
+	return keep_running and not ended
+
+
+# Reclaimers on the map, unfinished blueprints included (the cap counts both).
+func get_reclaimer_count() -> int:
+	var count := 0
+	for building in buildings:
+		if building.kind == VaultBuilding.Kind.RECLAIMER:
+			count += 1
+	return count
 
 
 func get_building_at(cell: Vector2i) -> VaultBuilding:
@@ -1031,6 +1064,11 @@ func upgrade_building(building_id: int) -> bool:
 		status_message = "%s fitted for %d salvage: 1 raw every %d s." % [building.get_display_name(), cost, roundi(building.get_grow_seconds())]
 		# Latch now: a paused fit followed by a removal must still count.
 		_claim_wing_order(ORDER_FIT_GROW_MK2)
+	elif building.kind == VaultBuilding.Kind.RECLAIMER:
+		var reclaim_fraction := building.production_progress / building.get_reclaim_seconds()
+		building.upgrade_tier = VaultBuilding.UPGRADE_TIER_MAX
+		building.production_progress = reclaim_fraction * building.get_reclaim_seconds()
+		status_message = "%s fitted for %d salvage: 1 salvage every %d s." % [building.get_display_name(), cost, roundi(building.get_reclaim_seconds())]
 	else:
 		building.upgrade_tier = VaultBuilding.UPGRADE_TIER_MAX
 		if building.kind == VaultBuilding.Kind.GENERATOR:
@@ -1062,6 +1100,8 @@ func is_upgrade_unlocked(kind: int) -> bool:
 			return ORDER_FIT_GROW_MK2 in wing_orders_claimed
 		VaultBuilding.Kind.AIR_RECYCLER:
 			return ORDER_STOCK_MEALS in wing_orders_claimed
+		VaultBuilding.Kind.RECLAIMER:
+			return true
 	return false
 
 
@@ -2038,11 +2078,17 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 				return false
 			seen[order_id] = true
 	var incoming_claims := _snapshot_order_claims(snapshot)
+	var reclaimers := 0
 	for entry: Variant in building_data:
 		if not entry is Dictionary or not entry.get("cell") is Array or entry.cell.size() < 2:
 			return false
-		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.MEDICAL_BED):
+		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.RECLAIMER):
 			return false
+		# Reclaimers exist only in a kept-running vault, at most RECLAIMER_CAP (blueprints included).
+		if int(entry.kind) == VaultBuilding.Kind.RECLAIMER:
+			reclaimers += 1
+			if not snapshot.has(KEEP_RUNNING_KEY) or reclaimers > VaultBuilding.RECLAIMER_CAP:
+				return false
 		if entry.has("manually_disabled") and typeof(entry.manually_disabled) != TYPE_BOOL:
 			return false
 		if entry.has("upgrade_tier"):
@@ -3018,6 +3064,7 @@ func _tool_help(tool: String) -> String:
 		"stockpile": return "SALVAGE BAY: fallback destination for salvage and food hauling (4 salvage)."
 		"air": return "AIR RECYCLER: restores vault oxygen; build a Charge Node to supply its 3 power (14 salvage)."
 		"rec": return "REC CONSOLE: optional one-seat mood recovery; it sheds first in a brownout (8 salvage, 1 power)."
+		"reclaim": return "RECLAIMER: earns 1 salvage every 8 s while powered, also while you are away; Mk II every 5 s. At most %d (20 salvage, 3 power, sheds first)." % VaultBuilding.RECLAIMER_CAP
 	return ""
 
 

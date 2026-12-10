@@ -119,7 +119,7 @@ func get_disabled_summary() -> String:
 
 
 func get_shed_order_text() -> String:
-	return "Rec Consoles -> Grow Trays -> Nutrient Stations -> Lumens -> Air Recyclers; newer fixtures shed first within each priority."
+	return "Reclaimers -> Rec Consoles -> Grow Trays -> Nutrient Stations -> Lumens -> Air Recyclers; newer fixtures shed first within each priority."
 
 
 func get_shed_order(buildings: Array[VaultBuilding]) -> Array[VaultBuilding]:
@@ -149,13 +149,19 @@ func _consumer_summary(consumers: Array[VaultBuilding]) -> String:
 	return ", ".join(parts)
 
 
+# Within one priority, Reclaimers shed before every other fixture, whatever their build order;
+# otherwise newer fixtures shed first.
 func _consumer_before(a: VaultBuilding, b: VaultBuilding) -> bool:
 	if a.get_power_priority() == b.get_power_priority():
+		if a.sheds_ahead_in_tier() != b.sheds_ahead_in_tier():
+			return b.sheds_ahead_in_tier()
 		return a.building_id < b.building_id
 	return a.get_power_priority() < b.get_power_priority()
 
 
 func _consumer_after(a: VaultBuilding, b: VaultBuilding) -> bool:
 	if a.get_power_priority() == b.get_power_priority():
+		if a.sheds_ahead_in_tier() != b.sheds_ahead_in_tier():
+			return a.sheds_ahead_in_tier()
 		return a.building_id > b.building_id
 	return a.get_power_priority() > b.get_power_priority()

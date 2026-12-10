@@ -87,6 +87,7 @@ static func empty_report() -> Dictionary:
 		"claims": claims,
 		"claimed_salvage": 0,
 		"feasts": 0,
+		"reclaimed_salvage": 0,
 		"lowest_mood": 0,
 		"lowest_name": "",
 		"all_steady": false,
@@ -102,6 +103,9 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	var days := int(report.day_to) - int(report.day_from)
 	_append_line(lines, "The vault ran %d day%s · Day %d -> Day %d" % [days, "" if days == 1 else "s", int(report.day_from), int(report.day_to)])
 	_append_line(lines, "Meals %s · Salvage %s" % [_signed(int(report.meals_delta)), _signed(int(report.salvage_delta))])
+	var reclaimed := int(report.get("reclaimed_salvage", 0))
+	if reclaimed > 0:
+		_append_line(lines, "Reclaimers earned %s salvage" % _signed(reclaimed))
 	var claims: Array = report.claims
 	if not claims.is_empty():
 		_append_line(lines, _claims_line(claims))

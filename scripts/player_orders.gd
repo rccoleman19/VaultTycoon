@@ -123,6 +123,10 @@ var need_labels: Dictionary = {}
 var need_bars: Dictionary = {}
 var work_buttons: Dictionary = {}
 var command_buttons: Dictionary = {}
+# Post-win only: hidden before KEEP RUNNING so the pre-win BUILD row lays out exactly as before.
+var reclaimer_build_button: Button
+const RECLAIM_TOOL := "reclaim"
+const RECLAIM_BUTTON := ["RECLAIM $20", "Reclaimer: 3 power; earns salvage on its own, also while you are away", 118]
 var bottom_panel: PanelContainer
 var architect_panel: Control
 var architect_tab_buttons: Dictionary = {}
@@ -646,6 +650,16 @@ func _build_interface() -> void:
 			button.pressed.connect(_on_tool_pressed.bind(tool_id))
 			command_buttons[tool_id] = button
 			row.add_child(button)
+		if category[0] == "build":
+			reclaimer_build_button = Button.new()
+			reclaimer_build_button.name = "ReclaimButton"
+			reclaimer_build_button.text = RECLAIM_BUTTON[0]
+			reclaimer_build_button.tooltip_text = RECLAIM_BUTTON[1]
+			reclaimer_build_button.custom_minimum_size = Vector2(float(RECLAIM_BUTTON[2]), 36)
+			reclaimer_build_button.clip_text = true
+			reclaimer_build_button.visible = false
+			reclaimer_build_button.pressed.connect(_on_tool_pressed.bind(RECLAIM_TOOL))
+			row.add_child(reclaimer_build_button)
 		if category[0] == "work":
 			var priorities_rail_button := Button.new()
 			priorities_rail_button.text = "PRIORITIES [P]"
@@ -696,6 +710,23 @@ func _build_interface() -> void:
 	_build_breach_warning()
 	_build_outcome()
 	_build_away_card()
+
+
+func _refresh_reclaimer_build_button(suggested: String) -> void:
+	if reclaimer_build_button == null:
+		return
+	var shown := game.reclaimer_placeable()
+	if reclaimer_build_button.visible != shown:
+		reclaimer_build_button.visible = shown
+	if not shown:
+		return
+	if game.active_tool == RECLAIM_TOOL:
+		reclaimer_build_button.modulate = Color("efc56b")
+	elif suggested == RECLAIM_TOOL and not game.tutorial_open:
+		reclaimer_build_button.modulate = Color("75d4b4")
+	else:
+		reclaimer_build_button.modulate = Color.WHITE
+	reclaimer_build_button.disabled = game.tutorial_open or is_help_open()
 
 
 func _on_architect_tab_pressed(tab_id: String) -> void:
@@ -1401,6 +1432,7 @@ func _paint_hud() -> void:
 	for key: String in command_buttons:
 		var button: Button = command_buttons[key]
 		button.disabled = game.tutorial_open or is_help_open() or game.ended
+	_refresh_reclaimer_build_button(suggested)
 	if help_button != null:
 		help_button.disabled = (
 			game.tutorial_open
@@ -1450,7 +1482,7 @@ func _open_suggested_tab(suggested: String) -> void:
 		return
 	_last_processed_suggested_tool = suggested
 	_has_processed_suggested_tool = true
-	if suggested in ["bed", "lamp", "generator", "grow", "kitchen", "air", "medical", "rec"]:
+	if suggested in ["bed", "lamp", "generator", "grow", "kitchen", "air", "medical", "rec", RECLAIM_TOOL]:
 		_set_architect_tab("build")
 
 
@@ -2647,6 +2679,7 @@ const NEXT_BUILD_PROGRESS_NAMES := {
 	VaultBuilding.Kind.AIR_RECYCLER: "Air Recyclers",
 	VaultBuilding.Kind.RECREATION_CONSOLE: "Rec Consoles",
 	VaultBuilding.Kind.MEDICAL_BED: "Med Beds",
+	VaultBuilding.Kind.RECLAIMER: "Reclaimers",
 }
 
 
@@ -3837,6 +3870,12 @@ func _refresh_inspector() -> void:
 					FoodSystem.COOK_INPUT,
 					FoodSystem.COOK_OUTPUT,
 					game.job_system.get_pending_meals_at(building.cell),
+				]
+			elif building.kind == VaultBuilding.Kind.RECLAIMER:
+				inspector_state.text += "\n%s\nProgress: %d%% · next salvage in %.0f s" % [
+					RECLAIMER_INSPECTOR_TEXT,
+					floori(building.production_progress / building.get_reclaim_seconds() * 100.0),
+					ceilf(maxf(0.0, building.get_reclaim_seconds() - building.production_progress)),
 				]
 			elif building.kind == VaultBuilding.Kind.AIR_RECYCLER:
 				inspector_state.text += "\nO2 recovery: +%.1f%%/s" % OxygenSystem.RECYCLER_OUTPUT_PER_SECOND
@@ -5124,6 +5163,8 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([" · ".join(gains), "reward"])
 		if not losses.is_empty():
 			lines.append([" · ".join(losses), "loss"])
+		if int(report.get("reclaimed_salvage", 0)) > 0:
+			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
@@ -5927,6 +5968,8 @@ func _upgrade_benefit_text(building: VaultBuilding) -> String:
 			return "%d power instead of %d." % [VaultBuilding.CHARGE_MK2_OUTPUT, building.get_power_output()]
 		VaultBuilding.Kind.AIR_RECYCLER:
 			return "Same air for %d power instead of %d." % [VaultBuilding.AIR_MK2_POWER, building.get_base_power_demand()]
+		VaultBuilding.Kind.RECLAIMER:
+			return "1 salvage every %d s instead of %d s · same %d power." % [roundi(VaultBuilding.RECLAIMER_MK2_SECONDS), roundi(VaultBuilding.RECLAIM_SECONDS), building.get_base_power_demand()]
 	return "1 raw every %d s instead of %d s · same %d power." % [roundi(VaultBuilding.GROW_MK2_SECONDS), roundi(FoodSystem.GROW_SECONDS), building.get_base_power_demand()]
 
 
@@ -6955,8 +6998,27 @@ func keep_running_default_step() -> Dictionary:
 			var next_text := str(game.milestone_status().get("next_text", ""))
 			if not next_text.is_empty():
 				return {"text": next_text, "tool": "select"}
-		return {"text": ANNEX_TEXT.stable_next, "tool": "select"}
+		return reclaimer_next_step()
 	return {"text": KEEP_RUNNING_TEXT.next, "tool": "select"}
+
+
+# The calm keep-running fallback after the Annex: place Reclaimers up to the cap, then keep running.
+const RECLAIMER_INSPECTOR_TEXT := "RECLAIMER · +1 salvage per 8 s (Mk II: 5 s)"
+const RECLAIMER_NEXT := {
+	"first": "Next: YOU place a Reclaimer · THEY earn salvage",
+	"more": "Next: YOU place Reclaimer %d/%d · THEY earn more salvage",
+	"full": "Next: YOU keep the vault running · THEY earn salvage",
+}
+
+
+func reclaimer_next_step() -> Dictionary:
+	var count := game.get_reclaimer_count()
+	if count <= 0:
+		return {"text": RECLAIMER_NEXT.first, "tool": RECLAIM_TOOL}
+	var cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER])
+	if count < VaultBuilding.RECLAIMER_CAP and game.food_plan_spendable() >= cost:
+		return {"text": RECLAIMER_NEXT.more % [count + 1, VaultBuilding.RECLAIMER_CAP], "tool": RECLAIM_TOOL}
+	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
 
 
 # Annex card (north star slice 2): progress bar, the two quotas, and a meal-reserve stepper.
@@ -6968,7 +7030,6 @@ const ANNEX_TEXT := {
 	"next": "Next: YOU set the meal reserve · THEY build the Annex",
 	"done": "ANNEX COMPLETE",
 	"open": "ANNEX OPEN · %d crew · vault stable",
-	"stable_next": "Next: YOU enjoy a stable vault · THEY run all of it",
 	"welcome": "NEW CREW · %s MOVES IN",
 	"room": "ANNEX READY · free %s",
 	"room_next": "Next: YOU free %s · THEY open the Annex",

@@ -98,7 +98,7 @@ func _test_celebration() -> void:
 	_assert_true(game.player_orders.annex_box.visible, "the card stays as a stable marker")
 	_assert_equal(game.player_orders.annex_header.text, "ANNEX OPEN · 5 crew · vault stable", "stable header")
 	_assert_false(game.player_orders.annex_minus_button.get_parent().visible, "no stepper once open")
-	_assert_equal(game.player_orders.objective_label.text, "Next: YOU enjoy a stable vault · THEY run all of it", "stable Next")
+	_assert_equal(game.player_orders.objective_label.text, "Next: YOU place a Reclaimer · THEY earn salvage", "Reclaimer Next")
 	game.step_simulation(31.0)
 	game.player_orders.refresh()
 	_assert_false("  ·  ".join(game.player_orders.all_alerts).contains("NEW CREW"), "the welcome fades after 30 s")
@@ -142,8 +142,8 @@ func _test_fit() -> void:
 		node = node.get_parent()
 	var header_room := width - _text_width(orders.annex_header, "ANNEX OPEN · 5 crew · vault stable")
 	_assert_true(header_room >= 12.0, "open header fits with %.0f px to spare" % header_room)
-	var next_room := 2.0 * width - _text_width(orders.objective_label, "Next: YOU enjoy a stable vault · THEY run all of it")
-	_assert_true(next_room >= 12.0, "stable Next fits two lines with %.0f px to spare" % next_room)
+	var next_room := 2.0 * width - _text_width(orders.objective_label, "Next: YOU place a Reclaimer · THEY earn salvage")
+	_assert_true(next_room >= 12.0, "Reclaimer Next fits two lines with %.0f px to spare" % next_room)
 	# The plain select help is the longest line the command bar already shows; stay 12 px under it.
 	var select_line := "SELECT // Select a living resident, then [R] to draft/undraft. Right-click: drafted = move; undrafted = force context job."
 	var status_room := _text_width(orders.tool_status, select_line) - _text_width(orders.tool_status, "SELECT // " + VaultGame.ANNEX_OPEN_STATUS % "Eko")

@@ -1014,6 +1014,12 @@ func _make_building_proxy(kind: int) -> Node3D:
 			_fixture_box(root, "RailLeft", Vector3(0.55, 1.8, 6.0), Vector3(-4.05, 4.3, 0.8), Color("bbc9ca"))
 			_fixture_box(root, "RailRight", Vector3(0.55, 1.8, 6.0), Vector3(4.05, 4.3, 0.8), Color("bbc9ca"))
 			_fixture_box(root, "HeadEquipment", Vector3(3.2, 2.6, 1.6), Vector3(2.6, 4.7, -6.7), Color("8aabaa"))
+		VaultBuilding.Kind.RECLAIMER:
+			# A gold salvage press; the hopper strip glows while powered.
+			_fixture_box(root, "Foot", Vector3(9.6, 0.8, 8.4), Vector3(0, 0.4, 0), dark_steel)
+			_fixture_box(root, "Housing", Vector3(8.4, 5.2, 7.2), Vector3(0, 3.4, 0), Color("b8913f"))
+			_fixture_box(root, "Hopper", Vector3(6.0, 1.6, 5.0), Vector3(0, 6.8, -0.6), steel)
+			_fixture_box(root, "Strip", Vector3(5.2, 0.8, 0.15), Vector3(0, 3.6, 3.68), Color("efc56b"), true)
 	return root
 
 
@@ -1107,6 +1113,8 @@ func _building_color_for_kind(kind: int) -> Color:
 			return Color(0.71, 0.54, 0.77)
 		VaultBuilding.Kind.MEDICAL_BED:
 			return Color(0.85, 0.87, 0.88)
+		VaultBuilding.Kind.RECLAIMER:
+			return Color(0.94, 0.77, 0.42)
 	return Color.WHITE
 
 

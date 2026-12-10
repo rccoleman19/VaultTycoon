@@ -52,6 +52,11 @@ run_godot_check mk2-air-gate --script res://tests/test_mk2_air_gate.gd
 run_godot_check mk2-fit-gate --script res://tests/test_mk2_fit_gate.gd
 run_godot_check keep-running --script res://tests/test_keep_running.gd
 run_godot_check keep-running-food --script res://tests/test_keep_running_food.gd
+run_godot_check reclaimer --script res://tests/test_reclaimer.gd
+run_godot_check reclaimer-power --script res://tests/test_reclaimer_power.gd
+run_godot_check reclaimer-save --script res://tests/test_reclaimer_save.gd
+run_godot_check reclaimer-away --script res://tests/test_reclaimer_away.gd
+run_godot_check reclaimer-ui --script res://tests/test_reclaimer_ui.gd
 run_godot_check annex --script res://tests/test_annex.gd
 run_godot_check annex-payoff --script res://tests/test_annex_payoff.gd
 run_godot_check annex-room --script res://tests/test_annex_room.gd

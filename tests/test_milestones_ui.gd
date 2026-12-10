@@ -195,7 +195,7 @@ func _test_next_fallbacks() -> void:
 	_add_comforts(game, false)
 	_assert_false(game.comfort_pending(), "queued Rec and Med resolve the existing comfort prompt")
 	_assert_equal(game.milestone_status().next_text, "", "HOME COMFORTS delegates its Next copy")
-	_assert_equal(orders.keep_running_default_step().text, PlayerOrders.ANNEX_TEXT.stable_next, "unfinished queued comforts retain stable_next until the rollover claim")
+	_assert_equal(orders.keep_running_default_step().text, PlayerOrders.RECLAIMER_NEXT.first, "unfinished queued comforts retain the Reclaimer fallback until the rollover claim")
 	_dispose(game)
 	game = _running()
 	_add_comforts(game)
@@ -203,7 +203,7 @@ func _test_next_fallbacks() -> void:
 	game.annex_meals = VaultGame.ANNEX_MEALS
 	game.annex_salvage = VaultGame.ANNEX_SALVAGE
 	_assert_false(game.milestones_active(), "done without Eko is inactive")
-	_assert_equal(game.player_orders.keep_running_default_step().text, PlayerOrders.ANNEX_TEXT.stable_next, "the inactive ladder preserves stable_next")
+	_assert_equal(game.player_orders.keep_running_default_step().text, PlayerOrders.RECLAIMER_NEXT.first, "the inactive ladder preserves the Reclaimer fallback")
 	_dispose(game)
 
 
@@ -244,7 +244,7 @@ func _test_milestone_fit() -> void:
 		var expected_next := PlayerOrders.COMFORT_TEXT.next if id == "comforts" else str(status.next_text)
 		_assert_equal(orders.objective_label.text, expected_next, "%s reaches the actual Next label" % id)
 		_assert_equal(orders.keep_running_default_step().text, expected_next, "%s default names its goal" % id)
-		_assert_true(expected_next != PlayerOrders.ANNEX_TEXT.stable_next, "%s replaces stable_next while active" % id)
+		_assert_true(expected_next != PlayerOrders.RECLAIMER_NEXT.first, "%s replaces the Reclaimer fallback while active" % id)
 		if index < 6:
 			_assert_approximately(orders.milestones_progress.value / orders.milestones_progress.max_value, float(index) / 6.0, 0.001, "%s bar shows fixed claims out of six" % id)
 		else:

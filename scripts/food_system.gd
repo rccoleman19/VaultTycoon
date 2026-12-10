@@ -3,6 +3,7 @@ extends Node
 
 signal inventory_changed
 signal raw_food_produced(source_cell: Vector2i, amount: int)
+signal salvage_reclaimed(source_cell: Vector2i, amount: int)
 
 const GROW_SECONDS := 9.0
 const GROW_YIELD := 1
@@ -11,6 +12,7 @@ const COOK_OUTPUT := 1
 const STARTING_MEALS := 12
 const STARTING_RAW_FOOD := 4
 const STARTING_SALVAGE := 48
+const RECLAIM_TOLERANCE := 0.0001
 
 var meals := STARTING_MEALS
 var raw_food := STARTING_RAW_FOOD
@@ -80,6 +82,18 @@ func advance(delta_seconds: float, buildings: Array[VaultBuilding]) -> void:
 		while building.production_progress >= grow_seconds:
 			building.production_progress -= grow_seconds
 			raw_food_produced.emit(building.cell, GROW_YIELD)
+		building.queue_redraw()
+	# Reclaimers deposit straight into stock: no hauling, so the away replay pays them too.
+	for building in buildings:
+		if not building.complete or building.kind != VaultBuilding.Kind.RECLAIMER or not building.powered:
+			continue
+		building.production_progress += delta_seconds
+		var reclaim_seconds := building.get_reclaim_seconds()
+		# 0.1 s ticks sum just under 8.0; a tolerance keeps the payout on its exact second.
+		while building.production_progress >= reclaim_seconds - RECLAIM_TOLERANCE:
+			building.production_progress = maxf(0.0, building.production_progress - reclaim_seconds)
+			add_salvage(1)
+			salvage_reclaimed.emit(building.cell, 1)
 		building.queue_redraw()
 
 
