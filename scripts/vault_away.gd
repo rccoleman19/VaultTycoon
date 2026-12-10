@@ -1,0 +1,156 @@
+extends RefCounted
+
+const MIN_AWAY_SECONDS := 300
+const TIER1_SECONDS := 3600
+const TIER2_END := 10800
+const CAP_TICKS := 4800
+const SAVE_VERSION := 1
+const MAX_UNIX := 253402300799
+const DANGER_FOOD := 15.0
+const DANGER_MOOD := 20.0
+const DANGER_HEALTH := 60.0
+const SUMMARY_LINE_LENGTH := 46
+
+
+@warning_ignore("integer_division")
+static func ticks_for(away_seconds: int) -> int:
+	if away_seconds < MIN_AWAY_SECONDS:
+		return 0
+	# Clamp before multiplying so even a very large absence stays bounded.
+	var tier1 := mini(away_seconds, TIER1_SECONDS) * 10 / 9
+	var tier2 := maxi(0, mini(away_seconds, TIER2_END) - TIER1_SECONDS) / 9
+	return mini(CAP_TICKS, tier1 + tier2)
+
+
+static func is_eligible(keep_running: bool, ended: bool, outcome: String) -> bool:
+	return keep_running and not ended and outcome == ""
+
+
+# Crew contains plain Dictionaries: {"name": String, "alive": bool,
+# "food": float, "mood": float, "health": float}; the caller builds these values.
+static func danger(crew: Array, oxygen_low: bool) -> String:
+	return str(danger_detail(crew, oxygen_low).stop)
+
+
+static func danger_detail(crew: Array, oxygen_low: bool) -> Dictionary:
+	for resident: Dictionary in crew:
+		if not bool(resident["alive"]):
+			continue
+		if float(resident["food"]) < DANGER_FOOD:
+			return {"stop": "food", "stop_name": str(resident["name"]), "stop_value": floori(float(resident["food"]))}
+		if float(resident["mood"]) < DANGER_MOOD:
+			return {"stop": "mood", "stop_name": str(resident["name"]), "stop_value": floori(float(resident["mood"]))}
+		if float(resident["health"]) < DANGER_HEALTH:
+			return {"stop": "health", "stop_name": str(resident["name"]), "stop_value": floori(float(resident["health"]))}
+	return {"stop": "oxygen" if oxygen_low else "", "stop_name": "", "stop_value": 0}
+
+
+static func is_valid_state(data: Variant) -> bool:
+	if not data is Dictionary:
+		return false
+	var state: Dictionary = data
+	if state.size() != 2 or not state.has_all(["version", "saved_at"]):
+		return false
+	return _is_integer_in_range(state.version, SAVE_VERSION, SAVE_VERSION) and _is_integer_in_range(state.saved_at, 0, MAX_UNIX)
+
+
+static func _is_integer_in_range(value: Variant, minimum: int, maximum: int) -> bool:
+	# JSON numbers arrive as floats; booleans must not count as integers.
+	if typeof(value) not in [TYPE_INT, TYPE_FLOAT]:
+		return false
+	var number := float(value)
+	return is_finite(number) and number == floorf(number) and number >= minimum and number <= maximum
+
+
+@warning_ignore("integer_division")
+static func format_away(seconds: int) -> String:
+	var minutes := maxi(0, seconds) / 60
+	if minutes < 60:
+		return "%dm" % minutes
+	var hours := minutes / 60
+	if hours < 24:
+		return "%dh %dm" % [hours, minutes % 60]
+	return "%dd %dh" % [hours / 24, hours % 24]
+
+
+static func empty_report() -> Dictionary:
+	var claims: Array[Dictionary] = []
+	return {
+		"away_seconds": 0,
+		"credited_ticks": 0,
+		"ran_ticks": 0,
+		"capped": false,
+		"day_from": 0,
+		"day_to": 0,
+		"meals_delta": 0,
+		"salvage_delta": 0,
+		"claims": claims,
+		"claimed_salvage": 0,
+		"feasts": 0,
+		"lowest_mood": 0,
+		"lowest_name": "",
+		"all_steady": false,
+		"stop": "",
+		"stop_name": "",
+		"stop_value": 0,
+		"rolled_back": false,
+	}
+
+
+static func summary_lines(report: Dictionary) -> Array[String]:
+	var lines: Array[String] = []
+	var days := int(report.day_to) - int(report.day_from)
+	_append_line(lines, "The vault ran %d day%s · Day %d -> Day %d" % [days, "" if days == 1 else "s", int(report.day_from), int(report.day_to)])
+	_append_line(lines, "Meals %s · Salvage %s" % [_signed(int(report.meals_delta)), _signed(int(report.salvage_delta))])
+	var claims: Array = report.claims
+	if not claims.is_empty():
+		_append_line(lines, _claims_line(claims))
+		_append_line(lines, "of which milestones %s salvage" % _signed(int(report.claimed_salvage)))
+	if bool(report.all_steady):
+		_append_line(lines, "everyone steady")
+	else:
+		_append_line(lines, "lowest mood: %s %d" % [str(report.lowest_name), int(report.lowest_mood)])
+	var stop := str(report.stop)
+	if not stop.is_empty():
+		if int(report.ran_ticks) == 0:
+			_append_line(lines, "The crew need you right now")
+		else:
+			var detail := "oxygen low" if stop == "oxygen" else "%s %s %d" % [str(report.stop_name), stop, int(report.stop_value)]
+			_append_line(lines, "CREW CALLED YOU BACK at Day %d · %s" % [int(report.day_to), detail])
+	if bool(report.rolled_back):
+		# The specified sentence is 48 characters; keep both sentences intact.
+		_append_line(lines, "The crew held the vault steady.")
+		_append_line(lines, "Nothing changed.")
+	if bool(report.capped):
+		_append_line(lines, "The vault catches up for at most 3 h")
+	return lines
+
+
+static func _signed(value: int) -> String:
+	return "+%d" % value if value >= 0 else str(value)
+
+
+static func _claims_line(claims: Array) -> String:
+	# Reserve the omitted count before choosing up to three complete titles.
+	for count in range(mini(3, claims.size()), 0, -1):
+		var parts: Array[String] = []
+		for index in count:
+			var claim: Dictionary = claims[index]
+			parts.append("%s %s" % [str(claim.title), _signed(int(claim.reward))])
+		if claims.size() > count:
+			parts.append("+%d more" % (claims.size() - count))
+		var line := " · ".join(parts)
+		if line.length() <= SUMMARY_LINE_LENGTH or count == 1:
+			return line
+	return ""
+
+
+static func _append_line(lines: Array[String], text: String) -> void:
+	# Long names or day numbers must also fit without dropping report details.
+	while text.length() > SUMMARY_LINE_LENGTH:
+		var split := text.rfind(" ", SUMMARY_LINE_LENGTH)
+		if split <= 0:
+			split = SUMMARY_LINE_LENGTH
+		lines.append(text.left(split))
+		text = text.substr(split).strip_edges()
+	lines.append(text)
