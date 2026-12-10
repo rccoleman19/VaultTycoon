@@ -65,6 +65,7 @@ run_godot_check away-ui --script res://tests/test_away_ui.gd
 run_godot_check polish-game --script res://tests/test_polish_game.gd
 run_godot_check polish-ui --script res://tests/test_polish_ui.gd
 run_godot_check next-lag --script res://tests/test_next_lag.gd
+run_godot_check continue-launch --script res://tests/test_continue_launch.gd
 run_godot_check kr-wellbeing --script res://tests/test_kr_wellbeing.gd
 run_godot_check sidebar-reach --script res://tests/test_sidebar_reach.gd
 run_godot_check bed-alert --script res://tests/test_bed_alert.gd
