@@ -440,30 +440,38 @@ func _test_primary_style() -> void:
 func _test_hermetic_spawn() -> void:
 	_clear()
 	_write_kr_save()
-	var default_paths: Array[String] = [SaveLoad.DEFAULT_PATH, SaveLoad.DEFAULT_PATH + ".bak"]
-	var had := FileAccess.file_exists(SaveLoad.DEFAULT_PATH)
-	var original := _bytes(SaveLoad.DEFAULT_PATH) if had else PackedByteArray()
-	DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SaveLoad.DEFAULT_PATH))
-	var planted := _bytes(SaveLoad.DEFAULT_PATH)
+	# Plant a save in the default slot only when the slot is empty (check.sh and solo runs), so this
+	# test can never overwrite or delete a real player's save or its .bak; it removes only what it made.
+	var slot: Array[String] = []
+	for suffix: String in ["", ".tmp", ".bak"]:
+		slot.append(SaveLoad.DEFAULT_PATH + suffix)
+	var slot_before: Dictionary = {}
+	for path: String in slot:
+		if FileAccess.file_exists(path):
+			slot_before[path] = _bytes(path)
+	var planted := slot_before.is_empty()
+	if planted:
+		DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SaveLoad.DEFAULT_PATH))
+		slot_before[SaveLoad.DEFAULT_PATH] = _bytes(SaveLoad.DEFAULT_PATH)
 	var first := _spawn_game()
 	var second := _spawn_game()
 	await _layout()
 	_assert_true(first.save_path != SaveLoad.DEFAULT_PATH and first.checkpoint_path != SaveLoad.CHECKPOINT_PATH, "a spawned test game has its own save and checkpoint paths")
 	_assert_true(first.save_path != second.save_path, "each spawned test game gets a different save path")
-	_assert_false(first.player_orders.briefing_continue_button.visible, "a spawned test game never offers the player's save")
+	_assert_false(first.player_orders.briefing_continue_button.visible, "a spawned test game never offers the default save")
+	if not planted:
+		print("[NOTE] the default slot already held a save; it was left exactly as found")
 	first.begin_shift()
 	first.step_simulation(DayCycle.SECONDS_PER_DAY + 1.0)
 	_assert_true(FileAccess.file_exists(first.save_path), "the day autosave lands in the private file")
-	_assert_equal(_bytes(SaveLoad.DEFAULT_PATH), planted, "the player's save is untouched")
+	for path: String in slot:
+		_assert_equal(FileAccess.file_exists(path), slot_before.has(path), "%s: the default slot gains no file" % path)
+		if slot_before.has(path):
+			_assert_equal(_bytes(path), slot_before[path], "%s: the default slot's bytes are untouched" % path)
 	var private_path := first.save_path
 	_dispose(first)
 	_assert_false(FileAccess.file_exists(private_path), "disposing the game removes its private save")
 	_dispose(second)
-	for path: String in default_paths:
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(path)
-	if had:
-		var file := FileAccess.open(SaveLoad.DEFAULT_PATH, FileAccess.WRITE)
-		file.store_buffer(original)
-		file.close()
+	if planted:
+		DirAccess.remove_absolute(SaveLoad.DEFAULT_PATH)
 	_clear()

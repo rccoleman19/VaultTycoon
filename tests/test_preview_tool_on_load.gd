@@ -13,13 +13,9 @@ const ROCK_CELL := Vector2i(16, 15)
 const RESIDENT_CELL := Vector2i(20, 15)
 const LAMP_CELL := Vector2i(22, 14)
 const PREVIEW_TOOLS := ["dig", "cancel", "zone", "bed", "lamp", "generator", "grow", "kitchen", "stockpile", "air", "rec", "medical"]
-const SAVE_SUFFIXES := ["", ".tmp", ".bak"]
-
-var _saved_slot: Dictionary = {}
 
 
 func _run() -> void:
-	_backup_slot()
 	_run_case("LOAD clears the Bunk ghost and its hover tint", _test_load_clears_bunk_ghost)
 	_run_case("LOAD clears the hover preview of every tool", _test_load_clears_every_tool)
 	_run_case("a click after LOAD selects and places nothing", _test_click_after_load_selects)
@@ -31,25 +27,10 @@ func _run() -> void:
 	_run_case("selection, inspector and a held dig drag reset on LOAD", _test_selection_and_drag_reset)
 	print("")
 	print("PREVIEW TOOL ON LOAD TESTS: %d cases, %d assertions, %d failures" % [_case_count, _assertion_count, _failure_count])
-	_restore_slot()
 	quit(1 if _failure_count else 0)
 
 
-# The real LOAD buttons use the one local slot; keep a developer's slot intact.
-func _backup_slot() -> void:
-	for suffix: String in SAVE_SUFFIXES:
-		var path := SaveLoad.DEFAULT_PATH + suffix
-		if FileAccess.file_exists(path):
-			_saved_slot[suffix] = FileAccess.get_file_as_bytes(path)
-
-
-func _restore_slot() -> void:
-	_remove_test_save(SaveLoad.DEFAULT_PATH)
-	for suffix: String in _saved_slot:
-		var file := FileAccess.open(SaveLoad.DEFAULT_PATH + suffix, FileAccess.WRITE)
-		if file != null:
-			file.store_buffer(_saved_slot[suffix])
-			file.close()
+# Each game LOADs and SAVEs its own private slot (tests/private_save.gd); the player's slot is never touched.
 
 
 func _paused_game() -> VaultGame:
