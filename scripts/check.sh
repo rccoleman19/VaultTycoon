@@ -54,6 +54,10 @@ run_godot_check annex-payoff --script res://tests/test_annex_payoff.gd
 run_godot_check annex-room --script res://tests/test_annex_room.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
+run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd
+run_godot_check milestones-game --script res://tests/test_milestones_game.gd
+run_godot_check milestones-save --script res://tests/test_milestones_save.gd
+run_godot_check milestones-ui --script res://tests/test_milestones_ui.gd
 run_godot_check kr-wellbeing --script res://tests/test_kr_wellbeing.gd
 run_godot_check sidebar-reach --script res://tests/test_sidebar_reach.gd
 run_godot_check bed-alert --script res://tests/test_bed_alert.gd
