@@ -147,6 +147,25 @@ var briefing_confirm_ok_button: Button
 # briefing first closes, through sublevel/perk re-rolls of the opening wing.
 var _continue_snapshot: Dictionary = {}
 var _launch_offer := true
+# Why the opening briefing is up, set once when it opens (not on stepper re-rolls): the launch, a
+# NEW WING, or a REPLAY of the ended wing. HELP is not an opening. The steppers read this; they
+# never infer it from what is on screen.
+enum Opening { LAUNCH, NEW_WING, REPLAY }
+var _opening_context: Opening = Opening.LAUNCH
+# replay_wing() asks for a REPLAY context; the next fresh opening consumes it.
+var _replay_requested := false
+# A returning player's card starts collapsed; BRIEFING ▸ expands it. Survives re-rolls and a
+# cancelled confirm; reset on each fresh opening.
+var _briefing_expanded := false
+var briefing_intro_label: Label
+var briefing_checklist_scroll: ScrollContainer
+var briefing_returning_title: Label
+var briefing_returning_note: Label
+var briefing_toggle_button: Button
+var briefing_toggle_gap: Control
+const BRIEFING_FULL_SIZE := Vector2(560, 440)
+const RETURNING_NOTE_STEPPERS := "Perk and sublevel choices apply to NEW SHIFT only."
+const RETURNING_NOTE_PLAIN := "NEW SHIFT starts a fresh Day 1 wing instead."
 var briefing_tips_label: Label
 # Records + ladder C6: the opening briefing's sublevel stepper (only once a deeper sublevel is
 # unlocked) and the rolled wing's record line.
@@ -889,6 +908,13 @@ func _build_briefing() -> void:
 	title.add_theme_color_override("font_color", Color("75d4b4"))
 	shell.add_child(title)
 	wing_briefing_title = title
+	briefing_returning_title = Label.new()
+	briefing_returning_title.name = "ReturningTitle"
+	briefing_returning_title.text = "YOUR SAVED VAULT"
+	briefing_returning_title.add_theme_font_size_override("font_size", 20)
+	briefing_returning_title.add_theme_color_override("font_color", Color("efc56b"))
+	briefing_returning_title.visible = false
+	shell.add_child(briefing_returning_title)
 	briefing_sublevel_row = HBoxContainer.new()
 	briefing_sublevel_row.add_theme_constant_override("separation", 8)
 	briefing_sublevel_row.visible = false
@@ -937,7 +963,9 @@ func _build_briefing() -> void:
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.custom_minimum_size.y = 36
 	shell.add_child(intro)
+	briefing_intro_label = intro
 	var checklist_scroll := ScrollContainer.new()
+	briefing_checklist_scroll = checklist_scroll
 	checklist_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	checklist_scroll.custom_minimum_size.y = 180
 	checklist_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -963,11 +991,30 @@ func _build_briefing() -> void:
 	briefing_continue_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	briefing_continue_label.visible = false
 	shell.add_child(briefing_continue_label)
+	briefing_returning_note = Label.new()
+	briefing_returning_note.name = "ReturningNote"
+	briefing_returning_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	briefing_returning_note.add_theme_font_size_override("font_size", 13)
+	briefing_returning_note.add_theme_color_override("font_color", Color("8faeb7"))
+	briefing_returning_note.visible = false
+	shell.add_child(briefing_returning_note)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
 	buttons.add_theme_constant_override("separation", 8)
 	buttons.size_flags_vertical = Control.SIZE_SHRINK_END
 	shell.add_child(buttons)
+	briefing_toggle_button = Button.new()
+	briefing_toggle_button.name = "BriefingToggle"
+	briefing_toggle_button.text = "BRIEFING ▸"
+	briefing_toggle_button.visible = false
+	briefing_toggle_button.pressed.connect(toggle_briefing_expanded)
+	buttons.add_child(briefing_toggle_button)
+	# Pushes BRIEFING ▸ to the left edge; shown only with it, so a first launch's row is untouched.
+	briefing_toggle_gap = Control.new()
+	briefing_toggle_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	briefing_toggle_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	briefing_toggle_gap.visible = false
+	buttons.add_child(briefing_toggle_gap)
 	briefing_load_button = Button.new()
 	briefing_load_button.text = "LOAD"
 	briefing_load_button.pressed.connect(func() -> void: game.load_game())
@@ -4608,20 +4655,17 @@ func show_briefing(visible: bool, opening := false) -> void:
 	if briefing_overlay == null or briefing_panel == null:
 		return
 	var was_visible := briefing_overlay.visible
+	# A stepper re-roll re-shows the opening briefing that is already up; anything else is a fresh opening.
+	var fresh_opening := visible and opening and not (was_visible and _briefing_is_opening)
 	_briefing_is_opening = opening and visible
 	briefing_overlay.visible = visible
 	briefing_panel.visible = visible
-	if briefing_begin_button != null:
-		briefing_begin_button.visible = opening
-	if briefing_close_button != null:
-		briefing_close_button.visible = not opening
-	# A replay's opening briefing hides LOAD: the checkpoint belongs to the run the player just ended.
-	if briefing_load_button != null:
-		briefing_load_button.visible = not (opening and _replay_opening)
 	if not visible and was_visible:
 		_launch_offer = false
-	_refresh_continue_offer(visible and opening)
-	_refresh_sublevel_stepper()
+	if fresh_opening:
+		_opening_context = Opening.REPLAY if _replay_requested else (Opening.LAUNCH if _launch_offer else Opening.NEW_WING)
+		_briefing_expanded = false
+	_refresh_briefing_presentation()
 	if visible:
 		show_work_priorities(false)
 		_refresh_checklist()
@@ -4643,6 +4687,8 @@ func _briefing_focus_controls(opening: bool) -> Array[Control]:
 	var primary: Button = briefing_begin_button if opening else briefing_close_button
 	if primary != null and primary.visible and not primary.disabled:
 		controls.append(primary)
+	if briefing_toggle_button != null and briefing_toggle_button.visible:
+		controls.append(briefing_toggle_button)
 	# Tab reaches the sublevel stepper between the primary and LOAD; a disabled endpoint arrow stays out.
 	if briefing_sublevel_row != null and briefing_sublevel_row.visible:
 		for button: Button in [briefing_deeper_button, briefing_shallower_button]:
@@ -4685,7 +4731,7 @@ func _focus_first_briefing_control(opening: bool) -> void:
 func _refresh_continue_offer(opening: bool) -> void:
 	if briefing_continue_button == null:
 		return
-	_continue_snapshot = game.peek_save() if opening and _launch_offer and not _replay_opening else {}
+	_continue_snapshot = game.peek_save() if opening and _launch_offer and _opening_context == Opening.LAUNCH else {}
 	var offered := not _continue_snapshot.is_empty()
 	briefing_continue_button.visible = offered
 	briefing_continue_label.visible = offered
@@ -4693,6 +4739,71 @@ func _refresh_continue_offer(opening: bool) -> void:
 	briefing_begin_button.text = "NEW SHIFT" if offered else "BEGIN SHIFT"
 	if not offered:
 		_close_new_shift_confirm()
+
+
+# The one place the briefing's look is decided, from state alone: opening or HELP, the opening
+# context, whether a save is on offer, and whether the returning card is expanded. show_briefing,
+# BRIEFING ▸ and a failed CONTINUE all come through here.
+func _refresh_briefing_presentation() -> void:
+	var opening := _briefing_is_opening
+	_refresh_continue_offer(briefing_overlay.visible and opening)
+	var returning := is_continue_offered()
+	if briefing_begin_button != null:
+		briefing_begin_button.visible = opening
+	if briefing_close_button != null:
+		briefing_close_button.visible = not opening
+	# LOAD hides on a replay's opening (the checkpoint belongs to the run just ended) and while CONTINUE
+	# offers the same save; it stays on MENU.
+	if briefing_load_button != null:
+		briefing_load_button.visible = not (opening and (_opening_context == Opening.REPLAY or returning))
+	var collapsed := returning and not _briefing_expanded
+	briefing_returning_title.visible = returning
+	wing_briefing_title.visible = not collapsed
+	briefing_intro_label.visible = not collapsed
+	briefing_checklist_scroll.visible = not collapsed
+	briefing_tips_label.visible = not collapsed
+	briefing_toggle_button.visible = returning
+	briefing_toggle_gap.visible = returning
+	briefing_toggle_button.text = "BRIEFING ▾" if _briefing_expanded else "BRIEFING ▸"
+	_refresh_sublevel_stepper()
+	var steppers := briefing_sublevel_row.visible or briefing_perk_row.visible
+	briefing_returning_note.visible = returning
+	briefing_returning_note.text = (RETURNING_NOTE_STEPPERS if steppers else RETURNING_NOTE_PLAIN) if returning else ""
+	_apply_briefing_panel_size(returning, collapsed)
+
+
+# The first-launch / replay / HELP card keeps its exact 560x440 top-anchored geometry. The returning
+# card is centred and hugs its content: no 440 px floor (and no 180 px checklist) while collapsed,
+# the 440 px floor again once BRIEFING ▸ expands it.
+func _apply_briefing_panel_size(returning: bool, collapsed: bool) -> void:
+	if returning:
+		briefing_panel.custom_minimum_size = Vector2(BRIEFING_FULL_SIZE.x, 0.0 if collapsed else BRIEFING_FULL_SIZE.y)
+		briefing_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+		briefing_panel.offset_top = 0.0
+		briefing_panel.offset_bottom = 0.0
+	else:
+		briefing_panel.custom_minimum_size = BRIEFING_FULL_SIZE
+		briefing_panel.grow_vertical = Control.GROW_DIRECTION_END
+		briefing_panel.offset_top = -BRIEFING_FULL_SIZE.y / 2.0
+		briefing_panel.offset_bottom = BRIEFING_FULL_SIZE.y / 2.0
+
+
+func is_briefing_collapsed() -> bool:
+	return is_continue_offered() and not _briefing_expanded
+
+
+# BRIEFING ▸ / ▾: show or fold the full REQUIRED list on the returning card. Reads nothing from disk
+# beyond the same peek, writes nothing, and keeps focus on the toggle.
+func toggle_briefing_expanded() -> void:
+	if not is_continue_offered():
+		return
+	_briefing_expanded = not _briefing_expanded
+	_refresh_briefing_presentation()
+	_configure_briefing_focus(_briefing_is_opening)
+	if briefing_toggle_button.visible:
+		briefing_toggle_button.grab_focus()
+	else:
+		_focus_first_briefing_control(_briefing_is_opening)
 
 
 func is_continue_offered() -> bool:
@@ -4738,8 +4849,8 @@ func _on_continue_pressed() -> void:
 		return
 	# The same door as LOAD: away replay and WELCOME BACK come from load_game itself.
 	if not game.load_game():
-		# The save changed under us; fall back to today's launch briefing.
-		_refresh_continue_offer(_briefing_is_opening)
+		# The save vanished or went bad: the one presentation path restores the full first-launch briefing.
+		_refresh_briefing_presentation()
 		_configure_briefing_focus(_briefing_is_opening)
 		_focus_first_briefing_control(_briefing_is_opening)
 
@@ -4771,7 +4882,8 @@ func is_new_shift_confirm_open() -> bool:
 
 func _open_new_shift_confirm() -> void:
 	var day := continue_day(_continue_snapshot)
-	briefing_confirm_label.text = ("Start a new shift? Your Day %d win can still keep running." if continue_can_keep_running() else "Start a new shift? Your Day %d vault will be replaced.") % day
+	# Two deliberate lines, each short enough never to wrap, so no word is ever left alone on a row.
+	briefing_confirm_label.text = ("Start a new shift?\nYour Day %d win can still keep running." if continue_can_keep_running() else "Start a new shift?\nYour Day %d vault will be replaced.") % day
 	briefing_confirm_overlay.visible = true
 	_configure_briefing_focus(true)
 	# Cancel is the default: a stray Enter keeps the vault.
@@ -5518,14 +5630,11 @@ var wing_briefing_title: Label
 # Wing-seed slice 4: REPLAY WING starts a fresh run of the seeded wing on screen (same seed,
 # current rules). Seed 0 never shows it, so legacy outcome panels keep their two buttons.
 var outcome_replay_button: Button
-var _replay_opening := false
-
-
 func replay_wing() -> void:
 	if game.wing_seed != 0:
-		_replay_opening = true
+		_replay_requested = true
 		game.new_game(true, game.wing_seed, game.sublevel)
-		_replay_opening = false
+		_replay_requested = false
 
 
 func _refresh_sublevel_stepper() -> void:
@@ -5569,15 +5678,13 @@ func step_perk(direction: int) -> void:
 	var index := clampi(maxi(0, choices.find(game.wing_perk)) + direction, 0, choices.size() - 1)
 	if choices[index] == game.wing_perk:
 		return
-	var replay := briefing_load_button != null and not briefing_load_button.visible
 	var arrows := [briefing_perk_prev_button, briefing_perk_next_button]
 	if direction > 0:
 		arrows.reverse()
 	var keep_focus := get_viewport().gui_get_focus_owner() in arrows
 	game.equipped_perk = choices[index]
-	_replay_opening = replay
+	# The re-roll keeps the briefing's opening context (launch / NEW WING / REPLAY) as it is.
 	game.new_game(true, game.wing_seed, game.sublevel)
-	_replay_opening = false
 	if keep_focus:
 		for button: Button in arrows:
 			if button in _briefing_focus_controls(true):
@@ -5606,21 +5713,19 @@ func briefing_record_text() -> String:
 
 
 # ◀ goes one sublevel deeper (down to the deepest unlocked), ▶ one shallower (up to 07). The wing is
-# rebuilt on the same seed so the new rules apply; a replay's briefing keeps LOAD hidden.
+# rebuilt on the same seed so the new rules apply; the opening context (and so LOAD) is unchanged.
 func step_sublevel(direction: int) -> void:
 	if not _briefing_is_opening or game.wing_seed == 0:
 		return
 	var level := clampi(game.sublevel + direction, game.unlocked_sublevel(), WingRecords.BASE_SUBLEVEL)
 	if level == game.sublevel:
 		return
-	var replay := briefing_load_button != null and not briefing_load_button.visible
 	var arrows := [briefing_deeper_button, briefing_shallower_button]
 	if direction > 0:
 		arrows.reverse()
 	var keep_focus := get_viewport().gui_get_focus_owner() in arrows
-	_replay_opening = replay
+	# The re-roll keeps the briefing's opening context (launch / NEW WING / REPLAY) as it is.
 	game.new_game(true, game.wing_seed, level)
-	_replay_opening = false
 	# Keyboard focus stays on the arrow just used; at an endpoint it is disabled, so the other arrow takes it.
 	if keep_focus:
 		for button: Button in arrows:

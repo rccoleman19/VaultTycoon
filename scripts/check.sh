@@ -69,6 +69,19 @@ run_godot_check polish-game --script res://tests/test_polish_game.gd
 run_godot_check polish-ui --script res://tests/test_polish_ui.gd
 run_godot_check next-lag --script res://tests/test_next_lag.gd
 run_godot_check continue-launch --script res://tests/test_continue_launch.gd
+run_godot_check returning-launch --script res://tests/test_returning_launch.gd
+# hermetic-spawn plants a fake player save, so it gets a user dir made fresh before Godot starts.
+HERMETIC_DATA_DIR="$TEST_DATA_DIR/hermetic-user"
+rm -rf -- "$HERMETIC_DATA_DIR"
+mkdir -p -- "$HERMETIC_DATA_DIR"
+if ! XDG_DATA_HOME="$HERMETIC_DATA_DIR" VT_ISOLATED_USER_DIR="$HERMETIC_DATA_DIR" timeout "$GODOT_CHECK_TIMEOUT" "$GODOT_BIN" --headless --path "$PROJECT_ROOT" --script res://tests/test_hermetic_spawn.gd 2>&1 | tee "$TEST_DATA_DIR/hermetic-spawn.log"; then
+	echo "Godot hermetic-spawn check failed." >&2
+	exit 1
+fi
+if grep -E -q 'SCRIPT ERROR:|Parse Error:|Failed to load script|Invalid call\.' "$TEST_DATA_DIR/hermetic-spawn.log" || ! grep -q 'HERMETIC SPAWN TESTS PASSED' "$TEST_DATA_DIR/hermetic-spawn.log"; then
+	echo "Godot hermetic-spawn check did not pass in its isolated user dir." >&2
+	exit 1
+fi
 run_godot_check kr-wellbeing --script res://tests/test_kr_wellbeing.gd
 run_godot_check sidebar-reach --script res://tests/test_sidebar_reach.gd
 run_godot_check bed-alert --script res://tests/test_bed_alert.gd

@@ -2795,8 +2795,7 @@ func _add_completed_building(game: VaultGame, kind: int, cell: Vector2i) -> Vaul
 
 func _dispose(node: Node) -> void:
 	if node != null and is_instance_valid(node):
-		if node is VaultGame:
-			PrivateSave.remove(node)
+		# A spawned game's private files go when it leaves the tree (tests/private_save.gd).
 		node.free()
 
 

@@ -1,26 +1,46 @@
 extends RefCounted
-# Each test game saves to its own file under user://test_saves/, set before _ready so the launch
-# briefing never offers (or overwrites) the player's default save, even in a suite run alone against
-# a real data dir. check.sh's per-suite cleanup of the default save stays as a backstop.
+# Each test game saves to its own files, set before _ready so the launch briefing never offers (or
+# overwrites) the player's default save, even in a suite run alone against a real data dir.
+# Files live in this run's own folder, user://test_saves/<run>/ (PID, start time and a random tag),
+# and are removed by ownership only: the exact main/.tmp/.bak files this run handed out, when that
+# game leaves the tree, whichever way the suite disposes of it. Nothing else under test_saves is
+# ever touched. check.sh's per-suite cleanup of the default save stays as a backstop.
 
 const DIR := "user://test_saves"
+const SUFFIXES: Array[String] = ["", ".tmp", ".bak"]
 
+static var _run := ""
 static var _serial := 0
+
+
+static func run_dir() -> String:
+	if _run.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		_run = "%d_%d_%08x" % [OS.get_process_id(), int(Time.get_unix_time_from_system() * 1000.0), rng.randi()]
+	return "%s/%s" % [DIR, _run]
 
 
 static func apply(game: Node) -> void:
 	_serial += 1
-	DirAccess.make_dir_recursive_absolute(DIR)
-	var base := "%s/%d_%d" % [DIR, OS.get_process_id(), _serial]
-	game.set("save_path", base + "_save.json")
-	game.set("checkpoint_path", base + "_checkpoint.json")
+	var folder := run_dir()
+	DirAccess.make_dir_recursive_absolute(folder)
+	var base := "%s/%d" % [folder, _serial]
+	var owned: Array[String] = [base + "_save.json", base + "_checkpoint.json"]
+	game.set("save_path", owned[0])
+	game.set("checkpoint_path", owned[1])
+	game.set_meta("private_save_owned", owned)
+	game.tree_exiting.connect(remove.bind(game), CONNECT_ONE_SHOT)
 
 
+# Removes exactly the files apply() handed this game (even if a test later pointed the game at
+# another path), then this run's folder if it is empty.
 static func remove(game: Node) -> void:
-	for property: String in ["save_path", "checkpoint_path"]:
-		var path := str(game.get(property))
-		if not path.begins_with(DIR + "/"):
-			continue
-		for suffix: String in ["", ".tmp", ".bak"]:
+	if not game.has_meta("private_save_owned"):
+		return
+	for path: String in game.get_meta("private_save_owned"):
+		for suffix: String in SUFFIXES:
 			if FileAccess.file_exists(path + suffix):
 				DirAccess.remove_absolute(path + suffix)
+	game.remove_meta("private_save_owned")
+	DirAccess.remove_absolute(run_dir())

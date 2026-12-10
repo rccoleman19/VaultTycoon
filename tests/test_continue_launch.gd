@@ -9,7 +9,7 @@ const SAVE := "user://continue_launch_save.json"
 const SAVE_B := "user://continue_launch_save_b.json"
 const CHECKPOINT := "user://continue_launch_checkpoint.json"
 const CHECKPOINT_B := "user://continue_launch_checkpoint_b.json"
-const ADVICE := "Start a new shift? Your Day %d vault will be replaced."
+const ADVICE := "Start a new shift?\nYour Day %d vault will be replaced."
 
 
 func _run() -> void:
@@ -24,7 +24,6 @@ func _run() -> void:
 	await _frame_case("invalid or unsupported saves offer no CONTINUE", _test_invalid)
 	await _frame_case("help opened mid-run and a replay's opening keep today's briefing", _test_not_launch)
 	await _frame_case("CONTINUE wears the primary style; NEW SHIFT, LOAD and a no-save BEGIN SHIFT stay plain", _test_primary_style)
-	await _frame_case("the shared test spawn never sees or writes the player's default save", _test_hermetic_spawn)
 	_clear()
 	print("")
 	if _failure_count == 0:
@@ -155,12 +154,9 @@ func _test_offer() -> void:
 	var ring := orders._briefing_focus_controls(true)
 	_assert_equal(ring[0], orders.briefing_continue_button, "the ring starts at CONTINUE")
 	_assert_equal(ring[1], orders.briefing_begin_button, "NEW SHIFT follows CONTINUE")
-	_assert_true(ring.has(orders.briefing_load_button), "LOAD stays in the ring")
-	# A sublevel/perk re-roll re-shows the opening briefing; the offer survives it.
-	game.new_game(true)
-	await _layout()
-	_assert_true(orders.briefing_continue_button.visible, "a re-rolled opening keeps CONTINUE")
-	_assert_equal(orders.briefing_begin_button.text, "NEW SHIFT", "a re-rolled opening keeps NEW SHIFT")
+	_assert_false(orders.briefing_load_button.visible, "LOAD hides while CONTINUE offers the same save")
+	_assert_false(ring.has(orders.briefing_load_button), "a hidden LOAD is never a focus stop")
+	# Stepper re-rolls keeping the offer are covered with real stepper input in test_returning_launch.gd.
 	_dispose(game)
 	# No away line when the clock gives no positive absence.
 	var same := _launch(T0)
@@ -309,7 +305,7 @@ func _test_finished_save() -> void:
 	orders.briefing_begin_button.pressed.emit()
 	await _layout()
 	_assert_true(orders.is_new_shift_confirm_open(), "a win that can still keep running asks first")
-	_assert_equal(orders.briefing_confirm_label.text, "Start a new shift? Your Day 7 win can still keep running.", "the confirm says the win can still keep running")
+	_assert_equal(orders.briefing_confirm_label.text, "Start a new shift?\nYour Day 7 win can still keep running.", "the confirm says the win can still keep running")
 	_assert_equal(_focus(launch), orders.briefing_confirm_cancel_button, "Cancel is the default over a win")
 	_esc(launch)
 	await _layout()
@@ -432,46 +428,7 @@ func _test_primary_style() -> void:
 	_assert_true(style != null and style.border_color == Color("efc56b") and style.border_width_top == 2, "CONTINUE is gold-edged")
 	for button: Button in [orders.briefing_begin_button, orders.briefing_load_button]:
 		_assert_false(button.has_theme_stylebox_override("normal"), "%s stays plain beside CONTINUE" % button.text)
-	_assert_true(orders.briefing_load_button.visible, "LOAD stays on the launch briefing")
+	_assert_false(orders.briefing_load_button.visible, "LOAD hides on the returning launch card (it stays on MENU)")
 	_dispose(game)
 	_clear()
 
-
-func _test_hermetic_spawn() -> void:
-	_clear()
-	_write_kr_save()
-	# Plant a save in the default slot only when the slot is empty (check.sh and solo runs), so this
-	# test can never overwrite or delete a real player's save or its .bak; it removes only what it made.
-	var slot: Array[String] = []
-	for suffix: String in ["", ".tmp", ".bak"]:
-		slot.append(SaveLoad.DEFAULT_PATH + suffix)
-	var slot_before: Dictionary = {}
-	for path: String in slot:
-		if FileAccess.file_exists(path):
-			slot_before[path] = _bytes(path)
-	var planted := slot_before.is_empty()
-	if planted:
-		DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE), ProjectSettings.globalize_path(SaveLoad.DEFAULT_PATH))
-		slot_before[SaveLoad.DEFAULT_PATH] = _bytes(SaveLoad.DEFAULT_PATH)
-	var first := _spawn_game()
-	var second := _spawn_game()
-	await _layout()
-	_assert_true(first.save_path != SaveLoad.DEFAULT_PATH and first.checkpoint_path != SaveLoad.CHECKPOINT_PATH, "a spawned test game has its own save and checkpoint paths")
-	_assert_true(first.save_path != second.save_path, "each spawned test game gets a different save path")
-	_assert_false(first.player_orders.briefing_continue_button.visible, "a spawned test game never offers the default save")
-	if not planted:
-		print("[NOTE] the default slot already held a save; it was left exactly as found")
-	first.begin_shift()
-	first.step_simulation(DayCycle.SECONDS_PER_DAY + 1.0)
-	_assert_true(FileAccess.file_exists(first.save_path), "the day autosave lands in the private file")
-	for path: String in slot:
-		_assert_equal(FileAccess.file_exists(path), slot_before.has(path), "%s: the default slot gains no file" % path)
-		if slot_before.has(path):
-			_assert_equal(_bytes(path), slot_before[path], "%s: the default slot's bytes are untouched" % path)
-	var private_path := first.save_path
-	_dispose(first)
-	_assert_false(FileAccess.file_exists(private_path), "disposing the game removes its private save")
-	_dispose(second)
-	if planted:
-		DirAccess.remove_absolute(SaveLoad.DEFAULT_PATH)
-	_clear()
