@@ -17,6 +17,13 @@ func _run() -> void:
 	if isolated.is_empty() or isolated != OS.get_environment("XDG_DATA_HOME"):
 		quit(_run_isolated())
 		return
+	# The env vars only isolate where Godot honours XDG_DATA_HOME (Linux/BSD). Check where user:// really
+	# points before any fixture is written; if it is outside the isolated dir, touch nothing.
+	if not OS.get_user_data_dir().begins_with(isolated):
+		printerr("HERMETIC SPAWN TESTS NOT RUN: user:// (%s) is not inside the isolated dir (%s), so planting a fake player save could hit a real one." % [OS.get_user_data_dir(), isolated])
+		printerr("NOT CHECKED: that spawned test games never see or write the default save slot; that cleanup removes only owned files.")
+		quit(1)
+		return
 	_run_case("the isolated user dir starts with no player save", _test_fresh_dir)
 	await _frame_case("spawned test games never see or write the player's default save", _test_spawn)
 	await _frame_case("cleanup removes the game's own main/.tmp/.bak files and nothing of another run", _test_ownership)
@@ -34,10 +41,15 @@ func _run() -> void:
 # exit code. The temp dir is removed afterwards, whatever the child did.
 func _run_isolated() -> int:
 	var env := "/usr/bin/env"
-	var made := DirAccess.create_temp("vt-hermetic", true)
-	if made == null or not FileAccess.file_exists(env):
-		printerr("HERMETIC SPAWN TESTS NOT RUN: could not start an isolated Godot here (%s; temp dir: %s)." % ["no /usr/bin/env" if not FileAccess.file_exists(env) else "env found", "failed" if made == null else "ok"])
+	# XDG_DATA_HOME moves user:// only on Linux/BSD; elsewhere a child would still use the real user dir.
+	if not OS.has_feature("linuxbsd") or not FileAccess.file_exists(env):
+		printerr("HERMETIC SPAWN TESTS NOT RUN: cannot isolate a child Godot's user dir on this OS (%s)." % OS.get_name())
 		printerr("NOT CHECKED: that spawned test games never see or write the default save slot; that cleanup removes only owned files. Run scripts/check.sh on Linux.")
+		return 1
+	var made := DirAccess.create_temp("vt-hermetic", true)
+	if made == null:
+		printerr("HERMETIC SPAWN TESTS NOT RUN: could not make a temporary user dir.")
+		printerr("NOT CHECKED: that spawned test games never see or write the default save slot; that cleanup removes only owned files.")
 		return 1
 	var dir := made.get_current_dir()
 	print("[hermetic] no isolated user dir was set; re-running in a fresh one: %s" % dir)
