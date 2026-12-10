@@ -25,6 +25,9 @@ run_godot_check() {
 	local label="$1"
 	shift
 	local log_file="$TEST_DATA_DIR/${label}.log"
+	# Every suite launches as a fresh install: an earlier suite's player save would make the launch
+	# briefing offer CONTINUE. Suites that need a save write their own.
+	rm -f -- "$TEST_DATA_DIR/godot/app_userdata/Vault Tycoon/vault_wing_save.json"{,.tmp,.bak}
 	if ! XDG_DATA_HOME="$TEST_DATA_DIR" timeout "$GODOT_CHECK_TIMEOUT" "$GODOT_BIN" --headless --path "$PROJECT_ROOT" "$@" 2>&1 | tee "$log_file"; then
 		echo "Godot ${label} check failed." >&2
 		return 1
