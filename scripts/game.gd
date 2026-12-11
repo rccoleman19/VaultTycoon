@@ -301,6 +301,28 @@ var deep_wing_salvage := 0
 var _deep_wing_tick_left := DEEP_WING_TICK
 var _deep_wing_room_noted := 0
 var _deep_wing_air_noted := false
+# Salvage contracts (slice 4): after Deep Wing complete, one paid-up-front contract at a time on the
+# keep-running clock; each ends in a rank, a +10 mood payday, and ranks 1-4 open a Reclaimer slot.
+const CONTRACTS_KEY := "contracts"
+const CONTRACTS_VERSION := 1
+const CONTRACT_SALVAGE_TABLE := [200, 260, 340, 440, 570, 740, 970, 1250, 1630, 2120]
+const CONTRACT_SALVAGE_STEP := 400
+const CONTRACT_SALVAGE_CEILING := 6000
+const CONTRACT_MEALS := 20
+const CONTRACT_SECONDS_TABLE := [240.0, 300.0, 360.0]
+const CONTRACT_SALVAGE_FLOOR := 64
+const CONTRACT_PAYDAY_MOOD := 10.0
+const CONTRACT_SLOT_RANKS := 4
+const CONTRACT_MAX_DONE := 999
+const CONTRACT_TITLES := ["CONTRACTS OPEN", "SCRAP POST", "SALVAGE DEPOT", "RELAY STATION", "DEEP HUB"]
+const CONTRACT_PRIME_TITLE := "VAULT PRIME ★%d"
+const CONTRACT_SIGNED_STATUS := "CONTRACT %d signed: %d salvage, %d meals, back in %s."
+const CONTRACT_DONE_STATUS := "CONTRACT %d DONE · rank %d %s · payday +10 mood%s"
+const CONTRACT_SLOT_SUFFIX := " · +1 Reclaimer slot"
+var contracts_done := 0
+var contract_active := false
+var contract_elapsed := 0.0
+var contract_auto := false
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -521,6 +543,7 @@ func _finish_away_catchup() -> void:
 		_away_report.feasts = 0
 		_away_report.reclaimed_salvage = 0
 		_away_report.recruits.clear()
+		_away_report.contracts.clear()
 		player_orders.show_work_priorities(false)
 		tutorial_open = false
 		player_orders.show_briefing(false)
@@ -929,8 +952,8 @@ func _place_blueprint(kind: int, cell: Vector2i) -> bool:
 			status_message = "Reclaimers open once the vault keeps running after the win."
 			status_message_left = 3.0
 			return false
-		if get_reclaimer_count() >= VaultBuilding.RECLAIMER_CAP:
-			status_message = "The vault holds at most %d Reclaimers (blueprints count)." % VaultBuilding.RECLAIMER_CAP
+		if get_reclaimer_count() >= reclaimer_cap():
+			status_message = "The vault holds at most %d Reclaimers (blueprints count)." % reclaimer_cap()
 			status_message_left = 3.0
 			return false
 	map_grid.clear_stockpile(cell)
@@ -1624,6 +1647,14 @@ func create_snapshot() -> Dictionary:
 				"meals": deep_wing_meals,
 				"salvage": deep_wing_salvage,
 			}
+		if contracts_done > 0 or contract_active or contract_auto:
+			snapshot[CONTRACTS_KEY] = {
+				"version": CONTRACTS_VERSION,
+				"done": contracts_done,
+				"active": contract_active,
+				"elapsed": _contract_elapsed_tenths() if contract_active else 0,
+				"auto": contract_auto,
+			}
 		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
 			snapshot[MILESTONES_KEY] = {
 				"version": 1,
@@ -1764,6 +1795,13 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			# `ended` is restored below: read the incoming value so a lost save never pays out on LOAD.
 			if not bool(snapshot.get("ended", false)):
 				_reconcile_deep_wing()
+		# Contracts restore as saved: LOAD never charges, pays out or auto-signs (the next tick may).
+		if snapshot.has(CONTRACTS_KEY):
+			var contracts: Dictionary = snapshot[CONTRACTS_KEY]
+			contracts_done = int(contracts.done)
+			contract_active = bool(contracts.active)
+			contract_elapsed = float(int(contracts.elapsed)) / 10.0
+			contract_auto = bool(contracts.auto)
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
 	ended = bool(snapshot.get("ended", false))
@@ -2112,6 +2150,8 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			return false
 	if snapshot.has(DEEP_WING_KEY) and not _valid_deep_wing_snapshot(snapshot):
 		return false
+	if snapshot.has(CONTRACTS_KEY) and not _valid_contracts_snapshot(snapshot):
+		return false
 	if snapshot.has(AWAY_KEY):
 		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
 			return false
@@ -2139,10 +2179,11 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			return false
 		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.RECLAIMER):
 			return false
-		# Reclaimers exist only in a kept-running vault, at most RECLAIMER_CAP (blueprints included).
+		# Reclaimers exist only in a kept-running vault, at most the INCOMING save's cap (blueprints included):
+		# RECLAIMER_CAP plus one slot per contract rank 1-4 from its validated "contracts" key.
 		if int(entry.kind) == VaultBuilding.Kind.RECLAIMER:
 			reclaimers += 1
-			if not snapshot.has(KEEP_RUNNING_KEY) or reclaimers > VaultBuilding.RECLAIMER_CAP:
+			if not snapshot.has(KEEP_RUNNING_KEY) or reclaimers > reclaimer_cap_for(_snapshot_contracts_done(snapshot)):
 				return false
 		if entry.has("manually_disabled") and typeof(entry.manually_disabled) != TYPE_BOOL:
 			return false
@@ -3119,7 +3160,7 @@ func _tool_help(tool: String) -> String:
 		"stockpile": return "SALVAGE BAY: fallback destination for salvage and food hauling (4 salvage)."
 		"air": return "AIR RECYCLER: restores vault oxygen; build a Charge Node to supply its 3 power (14 salvage)."
 		"rec": return "REC CONSOLE: optional one-seat mood recovery; it sheds first in a brownout (8 salvage, 1 power)."
-		"reclaim": return "RECLAIMER: earns 1 salvage every 8 s while powered, also while you are away; Mk II every 5 s. At most %d (20 salvage, 3 power, sheds first)." % VaultBuilding.RECLAIMER_CAP
+		"reclaim": return "RECLAIMER: earns 1 salvage every 8 s while powered, also while you are away; Mk II every 5 s. At most %d (20 salvage, 3 power, sheds first)." % reclaimer_cap()
 	return ""
 
 
@@ -3165,6 +3206,7 @@ func _advance_keep_running(delta_seconds: float) -> void:
 	keep_running_seconds += delta_seconds
 	_advance_annex(delta_seconds)
 	_advance_deep_wing(delta_seconds)
+	_advance_contracts(delta_seconds)
 	annex_welcome_left = maxf(0.0, annex_welcome_left - delta_seconds)
 	milestone_banner_left = maxf(0.0, milestone_banner_left - delta_seconds)
 	if keep_running_day() != day_before:
@@ -3204,6 +3246,10 @@ func _reset_keep_running() -> void:
 	_deep_wing_tick_left = DEEP_WING_TICK
 	_deep_wing_room_noted = 0
 	_deep_wing_air_noted = false
+	contracts_done = 0
+	contract_active = false
+	contract_elapsed = 0.0
+	contract_auto = false
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -4150,3 +4196,156 @@ func _valid_deep_wing_snapshot(snapshot: Dictionary) -> bool:
 		return _is_integer_in_range(deep.meals, 0, int(DEEP_WING_MEALS[stage])) and _is_integer_in_range(deep.salvage, 0, int(DEEP_WING_SALVAGE[stage]))
 	return _is_integer_in_range(deep.meals, 0, 0) and _is_integer_in_range(deep.salvage, 0, 0)
 
+
+
+# --- Salvage contracts -----------------------------------------------------------------------------
+
+# Price of contract n (1-based): the first ten as a table, then +400 each, never above 6000.
+static func contract_salvage(n: int) -> int:
+	if n <= CONTRACT_SALVAGE_TABLE.size():
+		return int(CONTRACT_SALVAGE_TABLE[maxi(n, 1) - 1])
+	return mini(CONTRACT_SALVAGE_CEILING, int(CONTRACT_SALVAGE_TABLE[-1]) + CONTRACT_SALVAGE_STEP * (n - CONTRACT_SALVAGE_TABLE.size()))
+
+
+static func contract_seconds(n: int) -> float:
+	return float(CONTRACT_SECONDS_TABLE[clampi(n, 1, CONTRACT_SECONDS_TABLE.size()) - 1])
+
+
+static func contract_title(rank: int) -> String:
+	if rank < CONTRACT_TITLES.size():
+		return str(CONTRACT_TITLES[maxi(rank, 0)])
+	return CONTRACT_PRIME_TITLE % (rank - (CONTRACT_TITLES.size() - 1))
+
+
+static func reclaimer_cap_for(done: int) -> int:
+	return VaultBuilding.RECLAIMER_CAP + clampi(done, 0, CONTRACT_SLOT_RANKS)
+
+
+func reclaimer_cap() -> int:
+	return reclaimer_cap_for(contracts_done)
+
+
+func contracts_unlocked() -> bool:
+	return keep_running and annex_done and deep_wing_stage == deep_wing_stages()
+
+
+func contract_number() -> int:
+	return contracts_done + 1
+
+
+func contract_meals_floor() -> int:
+	return CONTRACT_MEALS + maxi(annex_reserve, get_alive_count())
+
+
+# The one sign gate (manual button, auto-sign, card and Next): "" when signable, else the first reason.
+func contract_signable() -> String:
+	if not contracts_unlocked() or ended or contract_active or contracts_done >= CONTRACT_MAX_DONE:
+		return "closed"
+	if food_system.salvage < contract_salvage(contract_number()) + CONTRACT_SALVAGE_FLOOR:
+		return "salvage"
+	if food_system.meals < contract_meals_floor():
+		return "meals"
+	if _blueprints_unbuilt():
+		return "blueprint"
+	if _annex_crew_hungry():
+		return "hungry"
+	return ""
+
+
+func contract_seconds_left() -> float:
+	return maxf(0.0, contract_seconds(contract_number()) - contract_elapsed) if contract_active else 0.0
+
+
+func sign_contract() -> bool:
+	if away_active():
+		return false
+	return _sign_contract()
+
+
+func set_contract_auto(on: bool) -> bool:
+	if away_active() or not contracts_unlocked():
+		return false
+	contract_auto = on
+	return true
+
+
+func _sign_contract() -> bool:
+	if contract_signable() != "":
+		return false
+	var n := contract_number()
+	var price := contract_salvage(n)
+	food_system.salvage -= price
+	food_system.meals -= CONTRACT_MEALS
+	contract_active = true
+	contract_elapsed = 0.0
+	var seconds := int(contract_seconds(n))
+	status_message = CONTRACT_SIGNED_STATUS % [n, price, CONTRACT_MEALS, "%d:%02d" % [seconds / 60, seconds % 60]]
+	status_message_left = 6.0
+	return true
+
+
+func _advance_contracts(delta_seconds: float) -> void:
+	if ended or not contracts_unlocked():
+		return
+	if contract_active:
+		contract_elapsed += delta_seconds
+		if contract_elapsed >= contract_seconds(contract_number()) - 0.0001:
+			_complete_contract()
+	if contract_auto and not contract_active and contract_signable() == "":
+		_sign_contract()
+
+
+# Exactly once per contract: rank up, a +10 mood payday for the living, and a Reclaimer slot at ranks 1-4.
+func _complete_contract() -> void:
+	var n := contract_number()
+	contracts_done = mini(n, CONTRACT_MAX_DONE)
+	contract_active = false
+	contract_elapsed = 0.0
+	for resident in residents:
+		if resident.alive:
+			resident.needs.mood = minf(100.0, resident.needs.mood + CONTRACT_PAYDAY_MOOD)
+	status_message = CONTRACT_DONE_STATUS % [n, contracts_done, contract_title(contracts_done), CONTRACT_SLOT_SUFFIX if contracts_done <= CONTRACT_SLOT_RANKS else ""]
+	status_message_left = 10.0
+	_refresh_milestone_status()
+	if _away_running:
+		_away_report.contracts.append(n)
+
+
+func _contract_elapsed_tenths() -> int:
+	return clampi(roundi(contract_elapsed * 10.0), 0, int(contract_seconds(contract_number()) * 10.0) - 1)
+
+
+# The incoming save's contracts_done for its LOAD caps (0 without a valid key; never live state).
+func _snapshot_contracts_done(snapshot: Dictionary) -> int:
+	var contracts: Variant = snapshot.get(CONTRACTS_KEY)
+	if contracts is Dictionary and _is_integer_in_range(contracts.get("done"), 0, CONTRACT_MAX_DONE):
+		return int(contracts.done)
+	return 0
+
+
+func _valid_contracts_snapshot(snapshot: Dictionary) -> bool:
+	var contracts: Variant = snapshot[CONTRACTS_KEY]
+	var annex: Variant = snapshot.get(ANNEX_KEY)
+	if not snapshot.has(KEEP_RUNNING_KEY) or not annex is Dictionary or annex.get("done") != true:
+		return false
+	var deep: Variant = snapshot.get(DEEP_WING_KEY)
+	if not deep is Dictionary or not _is_integer_in_range(deep.get("stage"), 0, DEEP_WING_MAX_STAGES):
+		return false
+	if int(deep.stage) != deep_wing_stages_for(_snapshot_sublevel(snapshot), _snapshot_perk(snapshot)):
+		return false
+	if not contracts is Dictionary or contracts.size() != 5:
+		return false
+	for key: String in ["version", "done", "active", "elapsed", "auto"]:
+		if not contracts.has(key):
+			return false
+	if not _is_integer_in_range(contracts.version, CONTRACTS_VERSION, CONTRACTS_VERSION):
+		return false
+	if not _is_integer_in_range(contracts.done, 0, CONTRACT_MAX_DONE):
+		return false
+	if typeof(contracts.active) != TYPE_BOOL or typeof(contracts.auto) != TYPE_BOOL:
+		return false
+	if bool(contracts.active):
+		if int(contracts.done) >= CONTRACT_MAX_DONE:
+			return false
+		return _is_integer_in_range(contracts.elapsed, 0, int(contract_seconds(int(contracts.done) + 1) * 10.0) - 1)
+	return _is_integer_in_range(contracts.elapsed, 0, 0)

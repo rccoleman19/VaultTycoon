@@ -67,6 +67,11 @@ run_godot_check deep-wing-away --script res://tests/test_deep_wing_away.gd
 run_godot_check deep-wing-ui --script res://tests/test_deep_wing_ui.gd
 run_godot_check deep-wing-crew --script res://tests/test_deep_wing_crew.gd
 run_godot_check board-fit --script res://tests/test_board_fit.gd
+run_godot_check contracts --script res://tests/test_contracts.gd
+run_godot_check contracts-reclaimer --script res://tests/test_contracts_reclaimer.gd
+run_godot_check contracts-save --script res://tests/test_contracts_save.gd
+run_godot_check contracts-away --script res://tests/test_contracts_away.gd
+run_godot_check contracts-ui --script res://tests/test_contracts_ui.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd

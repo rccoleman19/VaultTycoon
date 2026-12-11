@@ -5203,12 +5203,15 @@ func away_summary(report: Dictionary) -> Array:
 	if bool(report.get("rolled_back", false)) or (days <= 0 and stop.is_empty()):
 		var earned := 0 if bool(report.get("rolled_back", false)) else int(report.get("reclaimed_salvage", 0))
 		var recruited: Array = [] if bool(report.get("rolled_back", false)) else report.get("recruits", [])
-		if earned > 0 or not recruited.is_empty():
+		var contracted: Array = [] if bool(report.get("rolled_back", false)) else report.get("contracts", [])
+		if earned > 0 or not recruited.is_empty() or not contracted.is_empty():
 			# Under a day nothing else is reported, but Reclaimer income and a recruit are real: say so,
 			# never "Nothing changed".
 			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
 			if not recruited.is_empty():
 				lines.append([VaultAway.deep_wing_line(recruited), "reward"])
+			if not contracted.is_empty():
+				lines.append([VaultAway.contracts_line(contracted), "reward"])
 			if earned > 0:
 				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
 			return lines
@@ -5234,6 +5237,9 @@ func away_summary(report: Dictionary) -> Array:
 		var recruits: Array = report.get("recruits", [])
 		if not recruits.is_empty():
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
+		var contracts: Array = report.get("contracts", [])
+		if not contracts.is_empty():
+			lines.append([VaultAway.contracts_line(contracts), "reward"])
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
@@ -7149,15 +7155,25 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 	if not power_step.is_empty():
 		return power_step
 	var cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER])
-	if count < VaultBuilding.RECLAIMER_CAP and game.food_plan_spendable() >= cost:
-		return {"text": RECLAIMER_NEXT.more % [count + 1, VaultBuilding.RECLAIMER_CAP], "tool": RECLAIM_TOOL}
+	var cap := game.reclaimer_cap()
+	if count < cap and game.food_plan_spendable() >= cost:
+		return {"text": RECLAIMER_NEXT.more % [count + 1, cap], "tool": RECLAIM_TOOL}
 	if actionable_only:
 		return {}
 	# Spec (b): the calm fallback at the full return with all four Reclaimers built.
-	if count >= VaultBuilding.RECLAIMER_CAP and game.deep_wing_available():
+	if count >= cap and game.deep_wing_available():
 		return {"text": DEEP_WING_TEXT.next, "tool": "select"}
 	if game.annex_done and game.deep_wing_active:
 		return {"text": DEEP_WING_TEXT.funding_next, "tool": "select"}
+	# Contracts (slice 4) take over only this calm fallback.
+	if game.contracts_unlocked() and not game.ended:
+		var n := game.contract_number()
+		if game.contract_active:
+			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"}
+		if game.contract_signable() == "":
+			return {"text": CONTRACT_TEXT.sign_next % n, "tool": "select"}
+		if game.contracts_done < VaultGame.CONTRACT_MAX_DONE:
+			return {"text": CONTRACT_TEXT.short_next % n, "tool": "select"}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
 
 
@@ -7209,6 +7225,25 @@ const DEEP_WING_TEXT := {
 	"room_help": "The Deep Wing needs %s more without a fixture or stockpile zone. Dig rock [E] or clear a zone.",
 }
 var deep_wing_button: Button
+# Salvage contracts (slice 4): the Deep Wing complete state of the same card becomes the Contracts card.
+const CONTRACT_TEXT := {
+	"open": "CONTRACTS OPEN · %d crew",
+	"rank": "RANK %d · %s · %d crew",
+	"running": "CONTRACT %d · %s left · RANK %d",
+	"sign": "SIGN CONTRACT %d · %d salvage · %d meals",
+	"tooltip": "Pays now. Back in %s. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock.",
+	"salvage": "Needs %d salvage (keeps 64)",
+	"meals": "Needs %d meals",
+	"blueprint": "Waits for blueprints",
+	"hungry": "Waits while someone is hungry",
+	"auto": "AUTO-SIGN",
+	"auto_tooltip": "Signs the next contract by itself whenever the gate passes, also while you are away.",
+	"sign_next": "Next: YOU sign Contract %d · THEY run it",
+	"running_next": "Next: YOU keep the vault running · THEY run Contract %d",
+	"short_next": "Next: YOU keep the vault running · THEY earn salvage for Contract %d",
+}
+var contract_button: Button
+var contract_auto_box: CheckBox
 var annex_box: VBoxContainer
 var annex_header: Label
 var annex_bar: ProgressBar
@@ -7419,6 +7454,41 @@ func _build_annex_card(parent: Control) -> void:
 	deep_wing_button.tooltip_text = DEEP_WING_TEXT.begin_tooltip
 	deep_wing_button.pressed.connect(func() -> void: game.begin_deep_wing())
 	annex_box.add_child(deep_wing_button)
+	# Same framed gold style; hidden (no layout space) until the Deep Wing is complete.
+	contract_button = Button.new()
+	contract_button.name = "ContractSign"
+	contract_button.visible = false
+	contract_button.clip_text = true
+	contract_button.custom_minimum_size.y = 32
+	contract_button.add_theme_font_size_override("font_size", 12)
+	contract_button.add_theme_color_override("font_color", Color("efc56b"))
+	contract_button.add_theme_color_override("font_disabled_color", Color("8a7a52"))
+	var sign_disabled := begin_frame.duplicate() as StyleBoxFlat
+	sign_disabled.bg_color = Color("1c1a14")
+	sign_disabled.border_color = Color("6e5f3a")
+	contract_button.add_theme_stylebox_override("normal", begin_frame)
+	contract_button.add_theme_stylebox_override("hover", begin_hover)
+	contract_button.add_theme_stylebox_override("pressed", begin_hover)
+	contract_button.add_theme_stylebox_override("focus", begin_hover)
+	contract_button.add_theme_stylebox_override("disabled", sign_disabled)
+	contract_button.pressed.connect(func() -> void: game.sign_contract())
+	annex_box.add_child(contract_button)
+	contract_auto_box = CheckBox.new()
+	contract_auto_box.name = "ContractAuto"
+	contract_auto_box.visible = false
+	contract_auto_box.text = CONTRACT_TEXT.auto
+	contract_auto_box.tooltip_text = CONTRACT_TEXT.auto_tooltip
+	contract_auto_box.add_theme_font_size_override("font_size", 12)
+	# Tight vertical padding keeps the roster's 150 px scroll floor with ten crew and the full card.
+	for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
+		var tight := StyleBoxEmpty.new()
+		tight.content_margin_left = 2
+		tight.content_margin_right = 2
+		tight.content_margin_top = 0
+		tight.content_margin_bottom = 0
+		contract_auto_box.add_theme_stylebox_override(state, tight)
+	contract_auto_box.toggled.connect(func(on: bool) -> void: game.set_contract_auto(on))
+	annex_box.add_child(contract_auto_box)
 
 
 func annex_header_text() -> String:
@@ -7431,6 +7501,8 @@ func _refresh_annex() -> void:
 	annex_box.visible = game.annex_active() or (game.keep_running and game.annex_done and not game.ended)
 	if not annex_box.visible:
 		deep_wing_button.visible = false
+		contract_button.visible = false
+		contract_auto_box.visible = false
 		return
 	var open := game.annex_done
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
@@ -7439,6 +7511,9 @@ func _refresh_annex() -> void:
 	annex_minus_button.get_parent().visible = (not open and room_short == 0) or deep_wing_funding
 	var deep_wing_shown := open and room_short == 0 and _refresh_deep_wing()
 	deep_wing_button.visible = deep_wing_shown and game.deep_wing_available()
+	var contracts_shown := deep_wing_shown and game.contracts_unlocked()
+	contract_button.visible = contracts_shown and not game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE
+	contract_auto_box.visible = contracts_shown
 	if deep_wing_shown:
 		return
 	if room_short > 0:
@@ -7478,6 +7553,9 @@ func _refresh_deep_wing() -> bool:
 		annex_plus_button.disabled = game.annex_reserve >= VaultGame.ANNEX_RESERVE_MAX
 		return true
 	if game.deep_wing_stage >= stages:
+		if game.contracts_unlocked():
+			_refresh_contracts()
+			return true
 		annex_header.text = DEEP_WING_TEXT.complete % game.get_alive_count()
 		annex_bar.value = 1.0
 		return true
@@ -7486,6 +7564,52 @@ func _refresh_deep_wing() -> bool:
 	annex_bar.value = 1.0
 	deep_wing_button.text = DEEP_WING_TEXT.begin % [numeral, game.deep_wing_salvage_quota(), game.deep_wing_meals_quota()]
 	return true
+
+
+static func contract_clock(seconds: float) -> String:
+	var total := ceili(maxf(0.0, seconds) - 0.0001)
+	return "%d:%02d" % [total / 60, total % 60]
+
+
+func contract_header_text() -> String:
+	var crew := game.get_alive_count()
+	if game.contract_active:
+		return CONTRACT_TEXT.running % [game.contract_number(), contract_clock(game.contract_seconds_left()), game.contracts_done]
+	if game.contracts_done <= 0:
+		return CONTRACT_TEXT.open % crew
+	return CONTRACT_TEXT.rank % [game.contracts_done, VaultGame.contract_title(game.contracts_done), crew]
+
+
+func contract_short_text(reason: String) -> String:
+	match reason:
+		"salvage":
+			return CONTRACT_TEXT.salvage % (VaultGame.contract_salvage(game.contract_number()) + VaultGame.CONTRACT_SALVAGE_FLOOR)
+		"meals":
+			return CONTRACT_TEXT.meals % game.contract_meals_floor()
+		"blueprint":
+			return CONTRACT_TEXT.blueprint
+		"hungry":
+			return CONTRACT_TEXT.hungry
+	return ""
+
+
+# The Contracts card (text, bar, enabled state); visibility is assigned once in _refresh_annex.
+func _refresh_contracts() -> void:
+	var n := game.contract_number()
+	annex_header.text = contract_header_text()
+	if game.contract_active:
+		annex_bar.value = clampf(game.contract_elapsed / VaultGame.contract_seconds(n), 0.0, 1.0)
+	else:
+		var price := VaultGame.contract_salvage(n)
+		var reason := game.contract_signable()
+		contract_button.text = CONTRACT_TEXT.sign % [n, price, VaultGame.CONTRACT_MEALS]
+		contract_button.disabled = reason != ""
+		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_seconds(n))
+		var short := contract_short_text(reason)
+		contract_button.tooltip_text = tooltip if short.is_empty() else "%s\n%s" % [short, tooltip]
+		annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(price + VaultGame.CONTRACT_SALVAGE_FLOOR), 0.0, 1.0)
+	contract_auto_box.set_pressed_no_signal(game.contract_auto)
+	contract_auto_box.disabled = game.away_active()
 
 
 const MILESTONES_BODY_FONT_SIZE := 16

@@ -64,7 +64,7 @@ func _test_card_states() -> void:
 		game.deep_wing_meals = game.deep_wing_meals_quota()
 		game.deep_wing_salvage = game.deep_wing_salvage_quota()
 		game._advance_deep_wing(0.1)
-	_assert_variants_equal(_card(game), [true, "DEEP WING COMPLETE · 8 crew", 1.0, false, false], "stage III complete: no button")
+	_assert_variants_equal(_card(game), [true, "CONTRACTS OPEN · 8 crew", 1.0, false, false], "stage III complete: no button")
 	_dispose(game)
 	for wing: Array in [[7, ""], [3, ""], [7, VaultGame.PERK_VOLUNTEER], [3, VaultGame.PERK_VOLUNTEER]]:
 		_assert_equal(VaultGame.deep_wing_stages_for(wing[0], wing[1]), 3, "%02d %s: every wing has three stages" % [wing[0], wing[1]])
@@ -150,7 +150,7 @@ func _test_card_unchanged() -> void:
 	var none := _annex_open()
 	none.deep_wing_stage = VaultGame.DEEP_WING_MAX_STAGES
 	await _assert_same_without_button(none, "Deep Wing complete, no stage left")
-	_assert_equal(none.player_orders.annex_header.text, "DEEP WING COMPLETE · 5 crew", "Deep Wing complete, no stage left: the complete header")
+	_assert_equal(none.player_orders.annex_header.text, "CONTRACTS OPEN · 5 crew", "Deep Wing complete, no stage left: the complete header")
 	_dispose(none)
 
 
@@ -203,7 +203,7 @@ func _test_next_strings() -> void:
 	_assert_equal(game.deep_wing_stage, 1, "fixture: stage I opened")
 	_assert_equal(game.player_orders.keep_running_default_step().text, "Next: YOU begin the Deep Wing · THEY fund it", "stage I open: the begin line for stage II")
 	game.deep_wing_stage = VaultGame.DEEP_WING_MAX_STAGES
-	_assert_equal(game.player_orders.keep_running_default_step().text, PlayerOrders.RECLAIMER_NEXT.full, "no stage left: the keep-running line again")
+	_assert_equal(game.player_orders.keep_running_default_step().text, PlayerOrders.CONTRACT_TEXT.sign_next % 1, "no stage left: the keep-running line again")
 	_dispose(game)
 	var short := _calm_fallback()
 	short.food_system.salvage = 200

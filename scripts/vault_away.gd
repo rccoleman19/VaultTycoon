@@ -76,6 +76,7 @@ static func format_away(seconds: int) -> String:
 static func empty_report() -> Dictionary:
 	var claims: Array[Dictionary] = []
 	var recruits: Array[String] = []
+	var contracts: Array[int] = []
 	return {
 		"away_seconds": 0,
 		"credited_ticks": 0,
@@ -90,6 +91,7 @@ static func empty_report() -> Dictionary:
 		"feasts": 0,
 		"reclaimed_salvage": 0,
 		"recruits": recruits,
+		"contracts": contracts,
 		"lowest_mood": 0,
 		"lowest_name": "",
 		"all_steady": false,
@@ -111,6 +113,9 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	var recruits: Array = report.get("recruits", [])
 	if not recruits.is_empty():
 		_append_line(lines, deep_wing_line(recruits))
+	var contracts: Array = report.get("contracts", [])
+	if not contracts.is_empty():
+		_append_line(lines, contracts_line(contracts))
 	var claims: Array = report.claims
 	if not claims.is_empty():
 		_append_line(lines, _claims_line(claims))
@@ -140,6 +145,15 @@ static func deep_wing_line(recruits: Array) -> String:
 	for recruit: Variant in recruits:
 		names.append(str(recruit))
 	return "Deep Wing opened · %s moved in" % ", ".join(names)
+
+
+# "Contracts done · 3, 4 · rank 4 DEEP HUB": the numbers finished while away and the rank reached.
+static func contracts_line(contracts: Array) -> String:
+	var numbers: Array[String] = []
+	for number: Variant in contracts:
+		numbers.append(str(int(number)))
+	var rank := int(contracts[-1])
+	return "Contracts done · %s · rank %d %s" % [", ".join(numbers), rank, VaultGame.contract_title(rank)]
 
 
 static func _signed(value: int) -> String:

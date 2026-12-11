@@ -362,7 +362,7 @@ func _test_wing_matrix() -> void:
 		_assert_false(game.begin_deep_wing(), "%s: no fourth stage" % label)
 		_assert_equal(game.residents.size(), wing[2], "%s: the crew ends at %d" % [label, wing[2]])
 		game.player_orders.refresh()
-		_assert_equal(game.player_orders.annex_header.text, "DEEP WING COMPLETE · %d crew" % wing[2], "%s: the complete card" % label)
+		_assert_equal(game.player_orders.annex_header.text, "CONTRACTS OPEN · %d crew" % wing[2], "%s: the complete card" % label)
 		_dispose(game)
 
 
