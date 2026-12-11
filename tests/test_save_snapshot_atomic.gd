@@ -32,7 +32,7 @@ func _run() -> void:
 		_run_case("rejects %s and keeps the live wing" % entry[0], _test_rejected.bind(entry[1]))
 	_run_case("player path rejects food array", _test_load_game_rejected.bind(func(s): s.food = []))
 	_run_case("player path rejects resident bed_id array", _test_load_game_rejected.bind(func(s): s.residents[0].bed_id = []))
-	for entry: Array in [["array", []], ["string", "1"], ["null", null], ["unsupported number", 2]]:
+	for entry: Array in [["array", []], ["string", "1"], ["null", null], ["unsupported number", 0]]:
 		_run_case("wrapper rejects version %s" % entry[0], _test_wrapper_version.bind(entry[1]))
 	_run_case("rejection then valid load applies cleanly", _test_reject_then_valid)
 	_run_case("valid save round-trips through the file unchanged", _test_round_trip)

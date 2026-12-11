@@ -101,6 +101,10 @@ var finish_best := {}
 var save_path := SaveLoad.DEFAULT_PATH
 # Day recovery uses its own atomic slot, never the player's manual/autosave slot.
 var checkpoint_path := SaveLoad.CHECKPOINT_PATH
+# The last save_game / day-checkpoint write was refused because its slot holds a newer save.
+var save_refused_newer := false
+# The win's save was refused that way: the outcome sentence must not claim it was saved.
+var outcome_save_refused := false
 var _wing_records: WingRecords = null
 # Records + ladder C3: this run's record as written at the finish transition, for the outcome
 # panel's NEW RECORD mark. Transient: never saved, cleared by NEW WING and LOAD.
@@ -1599,6 +1603,7 @@ func save_game(show_message := true, path := "") -> bool:
 	if away_active():
 		return false
 	var result := save_load.save_snapshot(create_snapshot(), save_path if path == "" else path)
+	save_refused_newer = bool(result.get("newer", false))
 	if show_message:
 		status_message = str(result.message)
 		status_message_left = 4.0
@@ -1641,6 +1646,8 @@ func load_game(path := "") -> bool:
 	status_message_left = 5.0
 	if not bool(result.ok):
 		return false
+	# A loaded outcome was saved by definition.
+	outcome_save_refused = false
 	if not apply_snapshot(result.snapshot):
 		status_message = "The save did not contain a valid vault wing."
 		return false
@@ -2954,13 +2961,15 @@ func resume_after_death() -> bool:
 func _save_day_checkpoint() -> bool:
 	if away_active():
 		return false
-	return bool(save_load.save_snapshot(create_snapshot(), checkpoint_path).ok)
+	var result := save_load.save_snapshot(create_snapshot(), checkpoint_path)
+	save_refused_newer = bool(result.get("newer", false))
+	return bool(result.ok)
 
 
 # Read-only: inspect the same snapshot Retry will apply, including backup recovery.
 func day_checkpoint_retry_status() -> Dictionary:
 	var result := save_load.load_snapshot(checkpoint_path)
-	result["reason"] = "No day checkpoint available"
+	result["reason"] = "Checkpoint is from a newer Vault Tycoon" if bool(result.get("newer", false)) else "No day checkpoint available"
 	if not bool(result.ok):
 		return result
 	var snapshot: Dictionary = result.snapshot
@@ -3134,12 +3143,18 @@ func _on_day_started(_day: int) -> void:
 		# The cache reveal is simulation; the saves and status are not, so a replay skips them.
 		if away_active():
 			return
-		_save_day_checkpoint()
-		save_game(false)
+		var checkpoint_saved := _save_day_checkpoint()
+		var refused := save_refused_newer
+		var saved := save_game(false)
+		refused = refused or save_refused_newer
 		if breach_system.is_response_active() or (breach_system.is_sealed() and status_message_left > 0.0):
 			return
-		status_message = "Cycle checkpoint saved locally."
-		status_message_left = 3.0
+		if refused:
+			status_message = SaveLoad.NEWER_MESSAGE
+			status_message_left = 3.0
+		elif checkpoint_saved and saved:
+			status_message = "Cycle checkpoint saved locally."
+			status_message_left = 3.0
 
 
 func _on_power_brownout_started(new_shed_count: int, new_shed_demand: int) -> void:
@@ -3198,6 +3213,7 @@ func _finish_win() -> void:
 	user_paused = true
 	_record_finish(true)
 	save_game(false)
+	outcome_save_refused = save_refused_newer
 	player_orders.show_outcome(true, get_alive_count())
 	game_won.emit(get_alive_count())
 

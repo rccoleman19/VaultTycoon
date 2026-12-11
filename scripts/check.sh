@@ -27,7 +27,10 @@ run_godot_check() {
 	local log_file="$TEST_DATA_DIR/${label}.log"
 	# Every suite launches as a fresh install: an earlier suite's player save would make the launch
 	# briefing offer CONTINUE. Suites that need a save write their own.
-	rm -f -- "$TEST_DATA_DIR/godot/app_userdata/Vault Tycoon/vault_wing_save.json"{,.tmp,.bak}
+	local user_dir="$TEST_DATA_DIR/godot/app_userdata/Vault Tycoon"
+	for slot in vault_wing_save vault_wing_checkpoint vault_wing_save_v2 vault_wing_checkpoint_v2; do
+		rm -f -- "$user_dir/$slot.json"{,.tmp,.bak}
+	done
 	if ! XDG_DATA_HOME="$TEST_DATA_DIR" timeout "$GODOT_CHECK_TIMEOUT" "$GODOT_BIN" --headless --path "$PROJECT_ROOT" "$@" 2>&1 | tee "$log_file"; then
 		echo "Godot ${label} check failed." >&2
 		return 1
@@ -82,6 +85,7 @@ run_godot_check fabricator-mk3 --script res://tests/test_fabricator_mk3.gd
 run_godot_check fabricator-save --script res://tests/test_fabricator_save.gd
 run_godot_check fabricator-away --script res://tests/test_fabricator_away.gd
 run_godot_check fabricator-ui --script res://tests/test_fabricator_ui.gd
+run_godot_check save-gate --script res://tests/test_save_gate.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd

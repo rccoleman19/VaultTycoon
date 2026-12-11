@@ -262,7 +262,7 @@ func _test_happy_path() -> void:
 	keys.sort()
 	_assert_equal(keys, ["done", "meals", "reserve", "salvage", "version"], "annex save key unchanged")
 	_assert_equal(int(annex.version), 1, "annex version 1")
-	_assert_equal(SaveLoad.SAVE_VERSION, 1, "SAVE_VERSION unchanged")
+	_assert_equal(SaveLoad.SAVE_VERSION, 2, "SAVE_VERSION is two")
 	_dispose(game)
 
 

@@ -190,7 +190,7 @@ func _test_compat(won: bool) -> void:
 	_assert_true(game.save_game(false), "pre-KR save writes again")
 	_assert_equal(FileAccess.get_file_as_string(AWAY_SAVE), expected_bytes, "pre-KR load and re-save preserve all JSON bytes")
 	_assert_false(_read_wrapped().game.has("away"), "pre-KR re-save still omits away")
-	_assert_equal(_read_wrapped().version, 1, "outer schema remains version one")
+	_assert_equal(_read_wrapped().version, SaveLoad.SAVE_VERSION, "outer schema is the current version")
 	_dispose(game)
 
 
@@ -400,7 +400,7 @@ func _test_quit() -> void:
 
 
 func _test_valid_stamps() -> void:
-	_assert_equal(SaveLoad.SAVE_VERSION, 1, "SAVE_VERSION remains one")
+	_assert_equal(SaveLoad.SAVE_VERSION, 2, "SAVE_VERSION is two")
 	for value: Variant in [0, T0, AWAY.MAX_UNIX, float(T0)]:
 		var snapshot := _source.duplicate(true)
 		snapshot.away = {"version": 1.0, "saved_at": value}

@@ -4820,6 +4820,10 @@ func show_briefing(visible: bool, opening := false) -> void:
 		_opening_context = Opening.REPLAY if _replay_requested else (Opening.LAUNCH if _launch_offer else Opening.NEW_WING)
 		_briefing_expanded = false
 	_refresh_briefing_presentation()
+	# A newer default slot offers no CONTINUE; say once at launch why, and that it stays untouched.
+	if fresh_opening and _opening_context == Opening.LAUNCH and _continue_snapshot.is_empty() and bool(game.save_load.load_snapshot(game.save_path).get("newer", false)):
+		game.status_message = SaveLoad.NEWER_MESSAGE + " This build will not save over it."
+		game.status_message_left = 8.0
 	if visible:
 		show_work_priorities(false)
 		show_prime_works(false)
@@ -5591,7 +5595,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 	if won:
 		outcome_title.text = "SEAL STABILIZED"
 		outcome_title.add_theme_color_override("font_color", Color("75d4b4"))
-		outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. Your local victory state has been saved." % [survivors, "" if survivors == 1 else "s"]
+		outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. %s" % [survivors, "" if survivors == 1 else "s", "This build did not save over a newer save." if game.outcome_save_refused else "Your local victory state has been saved."]
 		var grade := crew_grade()
 		outcome_grade.text = format_crew_grade(grade)
 		outcome_grade.add_theme_color_override("font_color", CREW_GRADE_COLORS[int(grade["stars"]) - 1])

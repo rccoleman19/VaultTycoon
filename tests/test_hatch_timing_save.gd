@@ -251,7 +251,7 @@ func _test_pre_change_fixture() -> void:
 	if not disk is Dictionary or not disk.get("game") is Dictionary:
 		return
 	var snapshot: Dictionary = disk.game
-	_assert_equal(int(disk.get("version", -1)), SaveLoad.SAVE_VERSION, "fixture uses the supported wrapper version")
+	_assert_equal(int(disk.get("version", -1)), 1, "fixture uses the historical version 1 wrapper")
 	_assert_false(snapshot.residents[0].has("hatch_continuation"), "fixture predates optional hatch continuation fields")
 	var loaded := _isolated_game()
 	var load_events: Array[int] = [0, 0, 0]

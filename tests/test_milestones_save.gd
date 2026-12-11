@@ -127,7 +127,7 @@ func _test_roundtrip() -> void:
 	_assert_variants_equal(expected, game.create_snapshot().get("milestones"), "mid-ladder fixture has two claims")
 	_assert_true(game.save_game(false, MILESTONE_SAVE), "mid-ladder player save writes")
 	var wrapped := _read_wrapped(MILESTONE_SAVE)
-	_assert_equal(wrapped.version, 1, "outer schema stays version 1")
+	_assert_equal(wrapped.version, SaveLoad.SAVE_VERSION, "outer schema is the current version")
 	_assert_variants_equal(expected, wrapped.game.get("milestones"), "JSON contains exactly the versioned milestone state")
 	_assert_false(wrapped.game.has("milestone_banner_left"), "banner timer is transient")
 	var salvage := game.food_system.salvage

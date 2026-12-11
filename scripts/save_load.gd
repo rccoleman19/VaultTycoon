@@ -1,14 +1,29 @@
 class_name SaveLoad
 extends Node
 
-const SAVE_VERSION := 1
-const DEFAULT_PATH := "user://vault_wing_save.json"
-const CHECKPOINT_PATH := "user://vault_wing_checkpoint.json"
+# Rule for every later change: adding or extending persisted state that an older reader would drop
+# bumps SAVE_VERSION (same v2 file names), so older builds refuse the save instead of trimming it.
+const SAVE_VERSION := 2
+const DEFAULT_PATH := "user://vault_wing_save_v2.json"
+const CHECKPOINT_PATH := "user://vault_wing_checkpoint_v2.json"
+# Pre-gate builds read and write these names. This build only ever reads LEGACY_PATH, as the default
+# slot's fallback; LEGACY_CHECKPOINT_PATH is never read (check.sh cleanup and tests only).
+const LEGACY_PATH := "user://vault_wing_save.json"
+const LEGACY_CHECKPOINT_PATH := "user://vault_wing_checkpoint.json"
+const NEWER_MESSAGE := "This save is from a newer Vault Tycoon. It was left untouched."
+const LEGACY_MESSAGE := "Wing loaded from an older save. It now saves to a new file; the old one is kept."
+const _OLDEST_VERSION := 1
 const _TEMP_SUFFIX := ".tmp"
 const _BACKUP_SUFFIX := ".bak"
 
 
 func save_snapshot(snapshot: Dictionary, path := DEFAULT_PATH) -> Dictionary:
+	# Pre-gate files are read-only to this build, whoever the caller.
+	if path in [LEGACY_PATH, LEGACY_CHECKPOINT_PATH]:
+		return {"ok": false, "message": "Could not prepare the local save slot."}
+	# Checked on every write, never cached: a newer build may write the slot at any time.
+	if _is_newer(path) or _is_newer(path + _BACKUP_SUFFIX):
+		return _newer_result()
 	var wrapped := {"version": SAVE_VERSION, "game": snapshot}
 	var float64: Array = []
 	_collect_float64(snapshot, [], float64)
@@ -35,20 +50,26 @@ func save_snapshot(snapshot: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 
 func load_snapshot(path := DEFAULT_PATH) -> Dictionary:
 	var backup_path := path + _BACKUP_SUFFIX
-	if not FileAccess.file_exists(path) and FileAccess.file_exists(backup_path):
-		var recovered := _read_snapshot(backup_path)
-		if bool(recovered.ok):
-			recovered.message = "Wing loaded from the previous intact save."
-			return recovered
-	if not FileAccess.file_exists(path):
-		return {"ok": false, "message": "No local save exists yet."}
-	var result := _read_snapshot(path)
-	if bool(result.ok) or not FileAccess.file_exists(backup_path):
-		return result
-	var recovered := _read_snapshot(backup_path)
-	if bool(recovered.ok):
+	var result := _read_snapshot(path) if FileAccess.file_exists(path) else {}
+	var recovered := _read_snapshot(backup_path) if FileAccess.file_exists(backup_path) else {}
+	# Terminal: never fall back past a newer primary or backup.
+	for found: Dictionary in [result, recovered]:
+		if bool(found.get("newer", false)):
+			return found
+	# Read-only migration: the default slot alone falls back to the pre-gate file, and only while
+	# no v2 file (good or bad) exists.
+	if path == DEFAULT_PATH and result.is_empty() and recovered.is_empty():
+		if FileAccess.file_exists(LEGACY_PATH) or FileAccess.file_exists(LEGACY_PATH + _BACKUP_SUFFIX):
+			var legacy := load_snapshot(LEGACY_PATH)
+			if bool(legacy.ok):
+				legacy.message = LEGACY_MESSAGE
+				legacy["legacy"] = true
+			return legacy
+	if bool(recovered.get("ok", false)) and not bool(result.get("ok", false)):
 		recovered.message = "Wing loaded from the previous intact save."
 		return recovered
+	if result.is_empty():
+		return {"ok": false, "message": "No local save exists yet."}
 	return result
 
 
@@ -60,12 +81,39 @@ func _read_snapshot(path: String) -> Dictionary:
 	file.close()
 	if not parsed is Dictionary:
 		return {"ok": false, "message": "The local save is damaged."}
-	var version: Variant = parsed.get("version", -1)
-	if typeof(version) not in [TYPE_INT, TYPE_FLOAT] or float(version) != SAVE_VERSION or not parsed.get("game", null) is Dictionary:
+	# The header decides first: a newer save is refused whatever its payload holds.
+	var version := _wrapper_version(parsed)
+	if version > SAVE_VERSION:
+		return _newer_result()
+	if version < _OLDEST_VERSION or not parsed.get("game", null) is Dictionary:
 		return {"ok": false, "message": "The local save uses an unsupported version."}
 	if parsed.has("float64") and not _restore_float64(parsed.game, parsed.float64):
 		return {"ok": false, "message": "The local save is damaged."}
 	return {"ok": true, "message": "Wing loaded.", "snapshot": parsed["game"]}
+
+
+# The integral wrapper version, capped at SAVE_VERSION + 1; -1 for anything else (missing, bool,
+# string, fractional, non-finite).
+func _wrapper_version(parsed: Dictionary) -> int:
+	var version: Variant = parsed.get("version", null)
+	if typeof(version) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(version)) or float(version) != floorf(float(version)):
+		return -1
+	return int(clampf(float(version), -1.0, SAVE_VERSION + 1.0))
+
+
+func _is_newer(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return false
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	return parsed is Dictionary and _wrapper_version(parsed) > SAVE_VERSION
+
+
+func _newer_result() -> Dictionary:
+	return {"ok": false, "newer": true, "message": NEWER_MESSAGE}
 
 
 # Keep the ordinary JSON schema and old saves readable. Only numbers that fail

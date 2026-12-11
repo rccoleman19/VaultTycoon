@@ -379,7 +379,7 @@ func _assert_failed_loads(game: VaultGame, kind: String) -> void:
 	var failures := [
 		["missing", "", "No local save exists yet."],
 		["damaged", "[]", "The local save is damaged."],
-		["unsupported-version", '{"version":2,"game":{}}', "The local save uses an unsupported version."],
+		["newer-version", '{"version":3,"game":{}}', SaveLoad.NEWER_MESSAGE],
 		["invalid-shape", '{"version":1,"game":{}}', "The save did not contain a valid vault wing."],
 	]
 	for failure: Array in failures:
