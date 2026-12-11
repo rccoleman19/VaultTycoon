@@ -90,6 +90,7 @@ static func empty_report() -> Dictionary:
 		"claimed_salvage": 0,
 		"feasts": 0,
 		"reclaimed_salvage": 0,
+		"fabricated_parts": 0,
 		"recruits": recruits,
 		"contracts": contracts,
 		"lowest_mood": 0,
@@ -110,6 +111,9 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	var reclaimed := int(report.get("reclaimed_salvage", 0))
 	if reclaimed > 0:
 		_append_line(lines, "Reclaimers earned %s salvage" % _signed(reclaimed))
+	var fabricated := int(report.get("fabricated_parts", 0))
+	if fabricated > 0:
+		_append_line(lines, fabricator_line(fabricated))
 	var recruits: Array = report.get("recruits", [])
 	if not recruits.is_empty():
 		_append_line(lines, deep_wing_line(recruits))
@@ -138,6 +142,10 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	if bool(report.capped):
 		_append_line(lines, "The vault catches up for at most 3 h")
 	return lines
+
+
+static func fabricator_line(parts: int) -> String:
+	return "Fabricator made +%d part%s" % [parts, "" if parts == 1 else "s"]
 
 
 static func deep_wing_line(recruits: Array) -> String:

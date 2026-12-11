@@ -116,6 +116,7 @@ const BUILD_KIND_BY_TOOL := {
 	"rec": VaultBuilding.Kind.RECREATION_CONSOLE,
 	"medical": VaultBuilding.Kind.MEDICAL_BED,
 	"reclaim": VaultBuilding.Kind.RECLAIMER,
+	"fab": VaultBuilding.Kind.FABRICATOR,
 }
 
 const _SNAPSHOT_INT := 0
@@ -341,6 +342,22 @@ const PRIME_EXPANSION_STATUS := "PRIME WORKS: EXPANSION %d · Reclaimer slots %d
 const PRIME_BROKER_STATUS := "PRIME WORKS: BROKER %d · contracts %d%% off"
 var prime_expansion := 0
 var prime_broker := 0
+# FABRICATOR (slice 6): at rank 13 one Fabricator turns 15 spare salvage into 1 part per 30 s; 6 parts
+# fit a complete Reclaimer Mk II as Mk III. batch_left > 0 means the batch's 15 salvage is already paid.
+const FABRICATOR_KEY := "fabricator"
+const FABRICATOR_VERSION := 1
+const FABRICATOR_UNLOCK_RANK := 13
+const FABRICATOR_CAP := 1
+const FABRICATOR_BATCH_SALVAGE := 15
+const FABRICATOR_BATCH_SECONDS := 30.0
+const FABRICATOR_RESERVE := 64
+const FABRICATOR_PARTS_CAP := 12
+const RECLAIMER_MK3_PARTS := 6
+const RECLAIMER_MK3_SECONDS := VaultBuilding.RECLAIMER_MK3_SECONDS
+const RECLAIMER_TIER_MK3 := VaultBuilding.RECLAIMER_TIER_MK3
+const FABRICATOR_MK3_STATUS := "Reclaimer Mk III fitted for 6 parts: 1 salvage every 3 s."
+var fabricator_parts := 0
+var fabricator_batch_left := 0.0
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -563,6 +580,7 @@ func _finish_away_catchup() -> void:
 		_away_report.reclaimed_salvage = 0
 		_away_report.recruits.clear()
 		_away_report.contracts.clear()
+		_away_report.fabricated_parts = 0
 		player_orders.show_work_priorities(false)
 		player_orders.show_prime_works(false)
 		tutorial_open = false
@@ -896,8 +914,10 @@ func set_tool(tool: String) -> void:
 	# Ended wings have no tool actions; keep outcome guidance or fresh LOAD feedback.
 	if ended:
 		return
-	active_tool = tool if tool in ["select", "dig", "cancel", "bed", "lamp", "generator", "grow", "kitchen", "stockpile", "air", "rec", "medical", "reclaim", "zone"] else "select"
+	active_tool = tool if tool in ["select", "dig", "cancel", "bed", "lamp", "generator", "grow", "kitchen", "stockpile", "air", "rec", "medical", "reclaim", "fab", "zone"] else "select"
 	if active_tool == "reclaim" and not reclaimer_placeable():
+		active_tool = "select"
+	if active_tool == "fab" and not fabricator_unlocked():
 		active_tool = "select"
 	status_message = _tool_help(active_tool)
 	status_message_left = 4.0
@@ -975,6 +995,15 @@ func _place_blueprint(kind: int, cell: Vector2i) -> bool:
 			return false
 		if get_reclaimer_count() >= reclaimer_cap():
 			status_message = "The vault holds at most %d Reclaimers (blueprints count)." % reclaimer_cap()
+			status_message_left = 3.0
+			return false
+	if kind == VaultBuilding.Kind.FABRICATOR:
+		if not fabricator_unlocked():
+			status_message = "The Fabricator opens at contract rank 13."
+			status_message_left = 3.0
+			return false
+		if get_fabricator() != null:
+			status_message = "The vault holds one Fabricator (blueprints count)."
 			status_message_left = 3.0
 			return false
 	map_grid.clear_stockpile(cell)
@@ -1388,6 +1417,9 @@ func deconstruct_building(building_id: int) -> bool:
 	if building == null or not building.complete or building.is_emergency_core:
 		return false
 	var refund := building.get_deconstruct_refund()
+	# A paid, unfinished batch returns its 15 salvage once; stored parts stay (_remove_building clears the batch).
+	if building.kind == VaultBuilding.Kind.FABRICATOR and fabricator_batch_left > 0.0:
+		refund += FABRICATOR_BATCH_SALVAGE
 	return _remove_building(
 		building,
 		refund,
@@ -1683,6 +1715,12 @@ func create_snapshot() -> Dictionary:
 				"expansion": prime_expansion,
 				"broker": prime_broker,
 			}
+		if fabricator_parts > 0 or fabricator_batch_left > 0.0:
+			snapshot[FABRICATOR_KEY] = {
+				"version": FABRICATOR_VERSION,
+				"parts": fabricator_parts,
+				"batch_left_tenths": _fabricator_batch_tenths(),
+			}
 		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
 			snapshot[MILESTONES_KEY] = {
 				"version": 1,
@@ -1835,6 +1873,12 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			var prime: Dictionary = snapshot[PRIME_WORKS_KEY]
 			prime_expansion = int(prime.expansion)
 			prime_broker = int(prime.broker)
+		# FABRICATOR restores as saved: LOAD never charges, produces or fits.
+		if snapshot.has(FABRICATOR_KEY):
+			var fab: Dictionary = snapshot[FABRICATOR_KEY]
+			fabricator_parts = int(fab.parts)
+			fabricator_batch_left = float(int(fab.batch_left_tenths)) / 10.0
+	_sync_fabricator_glow()
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
 	ended = bool(snapshot.get("ended", false))
@@ -2187,6 +2231,8 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		return false
 	if snapshot.has(PRIME_WORKS_KEY) and not _valid_prime_works_snapshot(snapshot):
 		return false
+	if snapshot.has(FABRICATOR_KEY) and not _valid_fabricator_snapshot(snapshot):
+		return false
 	if snapshot.has(AWAY_KEY):
 		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
 			return false
@@ -2209,11 +2255,18 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			seen[order_id] = true
 	var incoming_claims := _snapshot_order_claims(snapshot)
 	var reclaimers := 0
+	var fabricators := 0
+	var incoming_done := _snapshot_contracts_done(snapshot)
 	for entry: Variant in building_data:
 		if not entry is Dictionary or not entry.get("cell") is Array or entry.cell.size() < 2:
 			return false
-		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.RECLAIMER):
+		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.FABRICATOR):
 			return false
+		# One Fabricator (blueprints included), only in a kept-running vault at the INCOMING rank 13.
+		if int(entry.kind) == VaultBuilding.Kind.FABRICATOR:
+			fabricators += 1
+			if not snapshot.has(KEEP_RUNNING_KEY) or incoming_done < FABRICATOR_UNLOCK_RANK or fabricators > FABRICATOR_CAP:
+				return false
 		# Reclaimers exist only in a kept-running vault, at most the INCOMING save's cap (blueprints included):
 		# RECLAIMER_CAP plus one slot per contract rank 1-4 from its validated "contracts" key, plus its
 		# validated "prime_works" EXPANSION level.
@@ -2224,7 +2277,11 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		if entry.has("manually_disabled") and typeof(entry.manually_disabled) != TYPE_BOOL:
 			return false
 		if entry.has("upgrade_tier"):
-			if not _is_integer_in_range(entry.upgrade_tier, VaultBuilding.UPGRADE_TIER_BASE, VaultBuilding.UPGRADE_TIER_MAX):
+			# Tier 3 (Mk III) only on a complete Reclaimer at the incoming rank 13; every other kind keeps 1..2.
+			var tier_max := VaultBuilding.UPGRADE_TIER_MAX
+			if int(entry.kind) == VaultBuilding.Kind.RECLAIMER and entry.get("complete") == true and incoming_done >= FABRICATOR_UNLOCK_RANK:
+				tier_max = RECLAIMER_TIER_MK3
+			if not _is_integer_in_range(entry.upgrade_tier, VaultBuilding.UPGRADE_TIER_BASE, tier_max):
 				return false
 			if int(entry.upgrade_tier) > VaultBuilding.UPGRADE_TIER_BASE and (
 				not int(entry.kind) in VaultBuilding.UPGRADABLE_KINDS or entry.get("complete") != true or entry.get("is_emergency_core", false) == true
@@ -2803,6 +2860,8 @@ func _remove_building(building: VaultBuilding, salvage_refund: int, message: Str
 	if building == null:
 		return false
 	food_system.add_salvage(maxi(0, salvage_refund))
+	if building.kind == VaultBuilding.Kind.FABRICATOR:
+		fabricator_batch_left = 0.0
 	job_system.cancel_building(building.building_id)
 	for resident: VaultResident in residents:
 		if resident.medical_bed_id == building.building_id:
@@ -3203,6 +3262,7 @@ func _tool_help(tool: String) -> String:
 		"air": return "AIR RECYCLER: restores vault oxygen; build a Charge Node to supply its 3 power (14 salvage)."
 		"rec": return "REC CONSOLE: optional one-seat mood recovery; it sheds first in a brownout (8 salvage, 1 power)."
 		"reclaim": return "RECLAIMER: earns 1 salvage every 8 s while powered, also while you are away; Mk II every 5 s. At most %d (20 salvage, 3 power, sheds first)." % reclaimer_cap()
+		"fab": return "FABRICATOR: turns 15 spare salvage into 1 part every 30 s while powered; 6 parts fit a Reclaimer Mk III. One per vault (60 salvage, 4 power, sheds first)."
 	return ""
 
 
@@ -3248,6 +3308,7 @@ func _advance_keep_running(delta_seconds: float) -> void:
 	keep_running_seconds += delta_seconds
 	_advance_annex(delta_seconds)
 	_advance_deep_wing(delta_seconds)
+	_advance_fabricator(delta_seconds)
 	_advance_contracts(delta_seconds)
 	annex_welcome_left = maxf(0.0, annex_welcome_left - delta_seconds)
 	milestone_banner_left = maxf(0.0, milestone_banner_left - delta_seconds)
@@ -3294,6 +3355,8 @@ func _reset_keep_running() -> void:
 	contract_auto = false
 	prime_expansion = 0
 	prime_broker = 0
+	fabricator_parts = 0
+	fabricator_batch_left = 0.0
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -4502,3 +4565,167 @@ func _valid_contracts_snapshot(snapshot: Dictionary) -> bool:
 			return false
 		return _is_integer_in_range(contracts.elapsed, 0, int(contract_seconds(int(contracts.done) + 1) * 10.0) - 1)
 	return _is_integer_in_range(contracts.elapsed, 0, 0)
+
+
+# --- FABRICATOR ------------------------------------------------------------------------------------
+
+func fabricator_unlocked() -> bool:
+	return keep_running and not ended and contracts_done >= FABRICATOR_UNLOCK_RANK
+
+
+# The vault's one Fabricator, blueprint or complete (the cap counts both); null when none.
+func get_fabricator() -> VaultBuilding:
+	for building in buildings:
+		if building.kind == VaultBuilding.Kind.FABRICATOR:
+			return building
+	return null
+
+
+# Parts every remaining fit still needs: 6 per Reclaimer (complete or blueprint) below Mk III.
+func fabricator_parts_needed() -> int:
+	var needed := 0
+	for building in buildings:
+		if building.kind == VaultBuilding.Kind.RECLAIMER and building.upgrade_tier < RECLAIMER_TIER_MK3:
+			needed += RECLAIMER_MK3_PARTS
+	return needed
+
+
+func fabricator_mk3_count() -> int:
+	var count := 0
+	for building in buildings:
+		if building.kind == VaultBuilding.Kind.RECLAIMER and building.upgrade_tier >= RECLAIMER_TIER_MK3:
+			count += 1
+	return count
+
+
+# Runs live and in the away replay, before contracts, so a batch gets first claim on spare salvage.
+# A paid batch always finishes; a new one starts only above the 64 reserve of spendable salvage.
+func _advance_fabricator(delta_seconds: float) -> void:
+	var fab := get_fabricator()
+	if ended or fab == null or not fab.complete:
+		_sync_fabricator_glow()
+		return
+	var running := fab.powered and not fab.manually_disabled
+	if fabricator_batch_left > 0.0 and running:
+		fabricator_batch_left -= delta_seconds
+		if fabricator_batch_left <= 0.0001:
+			fabricator_parts = mini(fabricator_parts + 1, FABRICATOR_PARTS_CAP)
+			fabricator_batch_left = 0.0
+			if _away_running:
+				_away_report.fabricated_parts += 1
+	if (
+		fabricator_batch_left == 0.0
+		and running
+		and fabricator_parts < FABRICATOR_PARTS_CAP
+		and fabricator_parts < fabricator_parts_needed()
+		and food_plan_spendable() >= FABRICATOR_BATCH_SALVAGE + FABRICATOR_RESERVE
+	):
+		var taken := food_system.take_salvage(FABRICATOR_BATCH_SALVAGE)
+		if taken == FABRICATOR_BATCH_SALVAGE:
+			fabricator_batch_left = FABRICATOR_BATCH_SECONDS
+		else:
+			food_system.add_salvage(taken)
+	_sync_fabricator_glow()
+
+
+func _sync_fabricator_glow() -> void:
+	var fab := get_fabricator()
+	if fab == null:
+		return
+	# The paid batch only; the renderers gate on power and the switch live, so a toggle while paused shows at once.
+	var glowing := fab.complete and fabricator_batch_left > 0.0
+	if fab.fabricating != glowing:
+		fab.fabricating = glowing
+		fab.queue_redraw()
+
+
+# One of the inspector's state lines for the Fabricator (line 2).
+func fabricator_state_text() -> String:
+	var fab := get_fabricator()
+	var running := fab != null and fab.complete and fab.powered and not fab.manually_disabled
+	if fabricator_batch_left > 0.0:
+		var left := ceili(fabricator_batch_left - 0.0001)
+		var clock := "%d:%02d" % [left / 60, left % 60]
+		return ("Making part · %s left" % clock) if running else ("Unpowered: part paused at %s" % clock)
+	if fabricator_parts >= FABRICATOR_PARTS_CAP:
+		return "FULL %d/%d" % [fabricator_parts, FABRICATOR_PARTS_CAP]
+	var needed := fabricator_parts_needed()
+	if needed == 0:
+		return "ALL RECLAIMERS FITTED"
+	if fabricator_parts >= needed:
+		return "PARTS COVER EVERY FIT"
+	return "Waiting: needs %d free salvage" % (FABRICATOR_BATCH_SALVAGE + FABRICATOR_RESERVE)
+
+
+# Inspector line 1: "PARTS 5/12 · 3/11 FITTED".
+func fabricator_parts_text() -> String:
+	return "PARTS %d/%d · %d/%d FITTED" % [fabricator_parts, FABRICATOR_PARTS_CAP, fabricator_mk3_count(), get_reclaimer_count()]
+
+
+# Reclaimer Mk III: a narrow, parts-only fit beside the salvage Mk II (which stays untouched).
+func can_fit_reclaimer_mk3(building_id: int) -> bool:
+	var building := get_building_by_id(building_id)
+	return (
+		building != null
+		and fabricator_unlocked()
+		and not away_active()
+		and building.kind == VaultBuilding.Kind.RECLAIMER
+		and building.complete
+		and not building.is_emergency_core
+		and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX
+		and fabricator_parts >= RECLAIMER_MK3_PARTS
+	)
+
+
+func fit_reclaimer_mk3(building_id: int) -> bool:
+	if not can_fit_reclaimer_mk3(building_id):
+		return false
+	var building := get_building_by_id(building_id)
+	var fraction := building.production_progress / building.get_reclaim_seconds()
+	fabricator_parts -= RECLAIMER_MK3_PARTS
+	building.upgrade_tier = RECLAIMER_TIER_MK3
+	building.production_progress = fraction * building.get_reclaim_seconds()
+	building.queue_redraw()
+	power_grid.recalculate(buildings)
+	job_system.reconcile_recreation_state()
+	oxygen_system.refresh_rates(residents, buildings, breach_system.is_open())
+	status_message = FABRICATOR_MK3_STATUS
+	status_message_left = 4.0
+	return true
+
+
+# Paid batch: remaining time in tenths, rounded up (tolerance for 0.1 s float steps), 1..300; 0 for none.
+func _fabricator_batch_tenths() -> int:
+	if fabricator_batch_left <= 0.0:
+		return 0
+	return clampi(ceili(fabricator_batch_left * 10.0 - 0.001), 1, int(FABRICATOR_BATCH_SECONDS * 10.0))
+
+
+# Exact schema, all against the INCOMING save (never live state).
+func _valid_fabricator_snapshot(snapshot: Dictionary) -> bool:
+	if not snapshot.has(KEEP_RUNNING_KEY) or _snapshot_contracts_done(snapshot) < FABRICATOR_UNLOCK_RANK:
+		return false
+	var fab: Variant = snapshot[FABRICATOR_KEY]
+	if not fab is Dictionary or fab.size() != 3:
+		return false
+	for key: String in ["version", "parts", "batch_left_tenths"]:
+		if not fab.has(key):
+			return false
+	if not _is_integer_in_range(fab.version, FABRICATOR_VERSION, FABRICATOR_VERSION):
+		return false
+	if not _is_integer_in_range(fab.parts, 0, FABRICATOR_PARTS_CAP):
+		return false
+	if not _is_integer_in_range(fab.batch_left_tenths, 0, int(FABRICATOR_BATCH_SECONDS * 10.0)):
+		return false
+	if int(fab.batch_left_tenths) > 0:
+		if int(fab.parts) >= FABRICATOR_PARTS_CAP:
+			return false
+		var complete_fab := false
+		var building_data: Variant = snapshot.get("buildings")
+		if building_data is Array:
+			for entry: Variant in building_data:
+				if entry is Dictionary and _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.FABRICATOR, VaultBuilding.Kind.FABRICATOR) and entry.get("complete") == true:
+					complete_fab = true
+		if not complete_fab:
+			return false
+	return true

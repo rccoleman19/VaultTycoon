@@ -10,7 +10,7 @@ const SAVE_KINDS := "user://headless_proxy_kind_all.json"
 const SWAP_CELL := Vector2i(20, 12)
 const RUBBLE_CELL := Vector2i(21, 17)
 const OTHER_RUBBLE_CELL := Vector2i(24, 17)
-const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 16), Vector2i(26, 15), Vector2i(26, 18)]
+const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 16), Vector2i(26, 15), Vector2i(26, 18), Vector2i(18, 18)]
 const STARTING_KINDS := [VaultBuilding.Kind.GENERATOR, VaultBuilding.Kind.LAMP, VaultBuilding.Kind.STOCKPILE]
 const STARTING_CELLS := [Vector2i(24, 15), Vector2i(22, 14), Vector2i(19, 17)]
 
@@ -182,6 +182,12 @@ func _test_all_kinds_swap() -> void:
 	var game := _paused_game()
 	# A Reclaimer exists only in a kept-running vault: win and keep running before placing it.
 	_keep_running(game)
+	# A Fabricator saves only at contract rank 13: the minimum keys that make that save legal.
+	game.annex_done = true
+	game.annex_meals = VaultGame.ANNEX_MEALS
+	game.annex_salvage = VaultGame.ANNEX_SALVAGE
+	game.deep_wing_stage = game.deep_wing_stages()
+	game.contracts_done = 13
 	var saved_ids: Array[int] = []
 	for i in kinds.size():
 		saved_ids.append(_add_completed_building(game, kinds[i], KIND_CELLS[i]).building_id)

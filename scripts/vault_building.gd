@@ -1,7 +1,7 @@
 class_name VaultBuilding
 extends Node2D
 
-enum Kind { BED, LAMP, GENERATOR, GROW_TRAY, KITCHEN, STOCKPILE, AIR_RECYCLER, RECREATION_CONSOLE, MEDICAL_BED, RECLAIMER }
+enum Kind { BED, LAMP, GENERATOR, GROW_TRAY, KITCHEN, STOCKPILE, AIR_RECYCLER, RECREATION_CONSOLE, MEDICAL_BED, RECLAIMER, FABRICATOR }
 enum PowerPriority { CRITICAL, HIGH, NORMAL, LOW, OPTIONAL }
 
 const KIND_NAMES := {
@@ -15,6 +15,7 @@ const KIND_NAMES := {
 	Kind.RECREATION_CONSOLE: "Rec Console",
 	Kind.MEDICAL_BED: "Medical Bed",
 	Kind.RECLAIMER: "Reclaimer",
+	Kind.FABRICATOR: "Fabricator",
 }
 const COSTS := {
 	Kind.BED: 8,
@@ -27,6 +28,7 @@ const COSTS := {
 	Kind.RECREATION_CONSOLE: 8,
 	Kind.MEDICAL_BED: 8,
 	Kind.RECLAIMER: 20,
+	Kind.FABRICATOR: 60,
 }
 const POWER_DEMAND := {
 	Kind.BED: 0,
@@ -39,6 +41,7 @@ const POWER_DEMAND := {
 	Kind.RECREATION_CONSOLE: 1,
 	Kind.MEDICAL_BED: 0,
 	Kind.RECLAIMER: 3,
+	Kind.FABRICATOR: 4,
 }
 const POWER_PRIORITY_NAMES := {
 	PowerPriority.CRITICAL: "CRITICAL",
@@ -62,6 +65,8 @@ var self_powered := false
 var is_emergency_core := false
 var production_progress := 0.0
 var reserved_by := -1
+# Fabricator only, derived each tick from game.fabricator_batch_left (never saved): drives the glow.
+var fabricating := false
 # Mid-game salvage sink (QA 2026-10-18c #3, slice 1): an explicit post-seal Mk II purchase.
 # Tier 1 is every fixture as built; only a completed Grow Tray can reach tier 2.
 const UPGRADE_TIER_BASE := 1
@@ -79,6 +84,10 @@ const RECLAIM_SECONDS := 8.0
 const RECLAIMER_MK2_COST := 24
 const RECLAIMER_MK2_SECONDS := 5.0
 const RECLAIMER_CAP := 4
+# Reclaimer Mk III (rank 13, slice 6): fitted for Fabricator parts, never salvage; Reclaimers only.
+# UPGRADE_TIER_MAX stays 2 for every fixture and for the salvage Mk II offers.
+const RECLAIMER_TIER_MK3 := 3
+const RECLAIMER_MK3_SECONDS := 3.0
 const UPGRADABLE_KINDS := [Kind.GROW_TRAY, Kind.GENERATOR, Kind.AIR_RECYCLER, Kind.RECLAIMER]
 var upgrade_tier := UPGRADE_TIER_BASE
 
@@ -98,6 +107,8 @@ func get_display_name() -> String:
 	if is_emergency_core:
 		return "Emergency Core"
 	var base_name: String = KIND_NAMES.get(kind, "Fixture")
+	if kind == Kind.RECLAIMER and upgrade_tier >= RECLAIMER_TIER_MK3:
+		return base_name + " Mk III"
 	return base_name + " Mk II" if upgrade_tier >= UPGRADE_TIER_MAX else base_name
 
 
@@ -125,6 +136,8 @@ func get_grow_seconds() -> float:
 
 # Seconds per salvage for this Reclaimer.
 func get_reclaim_seconds() -> float:
+	if upgrade_tier >= RECLAIMER_TIER_MK3:
+		return RECLAIMER_MK3_SECONDS
 	return RECLAIMER_MK2_SECONDS if upgrade_tier >= UPGRADE_TIER_MAX else RECLAIM_SECONDS
 
 
@@ -169,9 +182,12 @@ func get_power_priority() -> PowerPriority:
 	return PowerPriority.OPTIONAL if shed_first else get_default_power_priority(kind)
 
 
-# Reclaimers shed ahead of Rec Consoles (and every other fixture) inside their OPTIONAL tier.
-func sheds_ahead_in_tier() -> bool:
-	return kind == Kind.RECLAIMER
+# Inside the OPTIONAL tier the Fabricator sheds first, then Reclaimers, then everything else.
+func shed_rank_in_tier() -> int:
+	match kind:
+		Kind.FABRICATOR: return 2
+		Kind.RECLAIMER: return 1
+	return 0
 
 
 static func get_default_power_priority(building_kind: int) -> PowerPriority:
@@ -182,6 +198,7 @@ static func get_default_power_priority(building_kind: int) -> PowerPriority:
 		Kind.GROW_TRAY: return PowerPriority.LOW
 		Kind.RECREATION_CONSOLE: return PowerPriority.OPTIONAL
 		Kind.RECLAIMER: return PowerPriority.OPTIONAL
+		Kind.FABRICATOR: return PowerPriority.OPTIONAL
 	return PowerPriority.NORMAL
 
 
@@ -299,6 +316,13 @@ func _draw() -> void:
 		Kind.RECLAIMER:
 			draw_rect(Rect2(-8, -7, 16, 14), Color("8a6a2e"))
 			draw_rect(Rect2(-5, -4, 10, 8), Color("efc56b") if powered else Color("6b5a35"))
+			if upgrade_tier >= RECLAIMER_TIER_MK3:
+				draw_line(Vector2(-8, 6), Vector2(8, 6), Color("e8f4f6"), 2.0)
+		Kind.FABRICATOR:
+			draw_rect(Rect2(-8, -7, 16, 14), Color("4f5f73"))
+			draw_rect(Rect2(-6, -5, 5, 10), Color("9fb4c8"))
+			draw_rect(Rect2(1, -5, 5, 10), Color("9fb4c8"))
+			draw_rect(Rect2(-6, 5, 12, 2), Color("7fe0ff") if powered and fabricating and not manually_disabled else Color("33404c"))
 	if get_base_power_demand() > 0 and manually_disabled:
 		draw_rect(rect.grow(-3.0), Color(0.11, 0.16, 0.18, 0.68))
 		draw_line(Vector2(-6, 0), Vector2(6, 0), Color("8faeb7"), 2.0)
@@ -318,4 +342,5 @@ func _kind_color() -> Color:
 		Kind.AIR_RECYCLER: return Color("8fcbd3")
 		Kind.RECREATION_CONSOLE: return Color("b48ac4")
 		Kind.RECLAIMER: return Color("efc56b")
+		Kind.FABRICATOR: return Color("9fb4c8")
 	return Color.WHITE

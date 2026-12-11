@@ -30,9 +30,10 @@ const FRONT_BY_KIND := {
 	VaultBuilding.Kind.RECREATION_CONSOLE: 5.5,
 	VaultBuilding.Kind.MEDICAL_BED: 8.5,
 	VaultBuilding.Kind.RECLAIMER: 5.7,
+	VaultBuilding.Kind.FABRICATOR: 5.9,
 }
 # One chamber floor cell per kind for the placed-fixture pin (no two adjacent).
-const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 15), Vector2i(26, 15), Vector2i(26, 18)]
+const KIND_CELLS := [Vector2i(18, 12), Vector2i(20, 12), Vector2i(22, 12), Vector2i(24, 12), Vector2i(26, 12), Vector2i(18, 15), Vector2i(20, 15), Vector2i(22, 15), Vector2i(26, 15), Vector2i(26, 18), Vector2i(18, 18)]
 const POSITION_TOLERANCE := 0.001
 # food-box-polish: every box rests on the floor top, FLOOR_HEIGHT + half its 1.4 height.
 const BOX_Y := MapView3D.FLOOR_HEIGHT + 0.7

@@ -114,10 +114,10 @@ func _test_kind_numbers() -> void:
 		VaultBuilding.Kind.GROW_TRAY: 3, VaultBuilding.Kind.KITCHEN: 4, VaultBuilding.Kind.STOCKPILE: 5,
 		VaultBuilding.Kind.AIR_RECYCLER: 6, VaultBuilding.Kind.RECREATION_CONSOLE: 7, VaultBuilding.Kind.MEDICAL_BED: 8,
 	}
-	var names := ["BED", "LAMP", "GENERATOR", "GROW_TRAY", "KITCHEN", "STOCKPILE", "AIR_RECYCLER", "RECREATION_CONSOLE", "MEDICAL_BED", "RECLAIMER"]
+	var names := ["BED", "LAMP", "GENERATOR", "GROW_TRAY", "KITCHEN", "STOCKPILE", "AIR_RECYCLER", "RECREATION_CONSOLE", "MEDICAL_BED", "RECLAIMER", "FABRICATOR"]
 	for index in names.size():
 		_assert_equal(int(VaultBuilding.Kind[names[index]]), index, "%s keeps number %d" % [names[index], index])
-	_assert_equal(VaultBuilding.Kind.size(), 10, "exactly one kind was appended")
+	_assert_equal(VaultBuilding.Kind.size(), 11, "exactly two kinds were appended")
 	_assert_equal(int(RK), 9, "RECLAIMER is kind 9")
 	# An old-build save: every existing kind, saved before the win, loads to the same kinds.
 	var game := _pre_win()

@@ -128,6 +128,12 @@ var command_buttons: Dictionary = {}
 var reclaimer_build_button: Button
 const RECLAIM_TOOL := "reclaim"
 const RECLAIM_BUTTON := ["RECLAIM $20", "Reclaimer: 3 power; earns salvage on its own, also while you are away", 118]
+# FABRICATOR (slice 6): rank 13 only; while it shows the BUILD row tightens from 5 to 4 px so it fits.
+var fabricator_build_button: Button
+const FAB_TOOL := "fab"
+const FAB_BUTTON := ["FAB $60", "Fabricator: 4 power; turns 15 spare salvage into 1 part every 30 s. Uses spare salvage before AUTO-SIGN; disable it to put contracts first. Parts fit Reclaimer Mk III.", 80]
+const BUILD_ROW_SEPARATION := 5
+const BUILD_ROW_SEPARATION_FAB := 4
 var bottom_panel: PanelContainer
 var architect_panel: Control
 var architect_tab_buttons: Dictionary = {}
@@ -661,6 +667,15 @@ func _build_interface() -> void:
 			reclaimer_build_button.visible = false
 			reclaimer_build_button.pressed.connect(_on_tool_pressed.bind(RECLAIM_TOOL))
 			row.add_child(reclaimer_build_button)
+			fabricator_build_button = Button.new()
+			fabricator_build_button.name = "FabButton"
+			fabricator_build_button.text = FAB_BUTTON[0]
+			fabricator_build_button.tooltip_text = FAB_BUTTON[1]
+			fabricator_build_button.custom_minimum_size = Vector2(float(FAB_BUTTON[2]), 36)
+			fabricator_build_button.clip_text = true
+			fabricator_build_button.visible = false
+			fabricator_build_button.pressed.connect(_on_tool_pressed.bind(FAB_TOOL))
+			row.add_child(fabricator_build_button)
 		if category[0] == "work":
 			var priorities_rail_button := Button.new()
 			priorities_rail_button.text = "PRIORITIES [P]"
@@ -729,6 +744,26 @@ func _refresh_reclaimer_build_button(suggested: String) -> void:
 	else:
 		reclaimer_build_button.modulate = Color.WHITE
 	reclaimer_build_button.disabled = game.tutorial_open or is_help_open()
+
+
+func _refresh_fabricator_build_button(suggested: String) -> void:
+	if fabricator_build_button == null:
+		return
+	var shown := game.fabricator_unlocked()
+	if fabricator_build_button.visible != shown:
+		fabricator_build_button.visible = shown
+		var row: HBoxContainer = architect_category_rows.get("build")
+		if row != null:
+			row.add_theme_constant_override("separation", BUILD_ROW_SEPARATION_FAB if shown else BUILD_ROW_SEPARATION)
+	if not shown:
+		return
+	if game.active_tool == FAB_TOOL:
+		fabricator_build_button.modulate = Color("efc56b")
+	elif suggested == FAB_TOOL and not game.tutorial_open:
+		fabricator_build_button.modulate = Color("75d4b4")
+	else:
+		fabricator_build_button.modulate = Color.WHITE
+	fabricator_build_button.disabled = game.tutorial_open or is_help_open()
 
 
 func _on_architect_tab_pressed(tab_id: String) -> void:
@@ -1441,6 +1476,8 @@ func _paint_hud() -> void:
 		game.job_system.get_pending_raw_food(),
 		game.food_system.salvage,
 	]
+	if game.fabricator_unlocked():
+		resource_label.text += "  PARTS %d/%d" % [game.fabricator_parts, VaultGame.FABRICATOR_PARTS_CAP]
 	resource_label.tooltip_text = "Stored inventory; values in parentheses are produced food still awaiting Haul delivery. DAYS = stored + pending meals at the living crew's food drain (normally one meal a day each; FRUGAL eats 15% less)."
 	command_buttons.zone.text = "ZONE %d" % game.map_grid.stockpile_cells.size()
 	command_buttons.zone.tooltip_text = "Stockpile: %d cells. Salvage, raw food, and meals prefer reachable zones; otherwise Salvage Bay / chamber center. Click/drag to paint; CANCEL [X] clears." % game.map_grid.stockpile_cells.size()
@@ -1489,6 +1526,8 @@ func _paint_hud() -> void:
 		var button: Button = command_buttons[key]
 		button.disabled = game.tutorial_open or is_help_open() or game.ended
 	_refresh_reclaimer_build_button(suggested)
+	# Its own refresh: the Reclaimer one returns early once hidden (New Wing, pre-win LOAD, the end).
+	_refresh_fabricator_build_button(suggested)
 	if help_button != null:
 		help_button.disabled = (
 			game.tutorial_open
@@ -1540,7 +1579,7 @@ func _open_suggested_tab(suggested: String) -> void:
 		return
 	_last_processed_suggested_tool = suggested
 	_has_processed_suggested_tool = true
-	if suggested in ["bed", "lamp", "generator", "grow", "kitchen", "air", "medical", "rec", RECLAIM_TOOL]:
+	if suggested in ["bed", "lamp", "generator", "grow", "kitchen", "air", "medical", "rec", RECLAIM_TOOL, FAB_TOOL]:
 		_set_architect_tab("build")
 
 
@@ -3931,10 +3970,12 @@ func _refresh_inspector() -> void:
 				]
 			elif building.kind == VaultBuilding.Kind.RECLAIMER:
 				inspector_state.text += "\n%s\nProgress: %d%% · next salvage in %.0f s" % [
-					RECLAIMER_INSPECTOR_TEXT,
+					RECLAIMER_MK3_INSPECTOR_TEXT if building.upgrade_tier >= VaultBuilding.RECLAIMER_TIER_MK3 else RECLAIMER_INSPECTOR_TEXT,
 					floori(building.production_progress / building.get_reclaim_seconds() * 100.0),
 					ceilf(maxf(0.0, building.get_reclaim_seconds() - building.production_progress)),
 				]
+			elif building.kind == VaultBuilding.Kind.FABRICATOR:
+				inspector_state.text += "\n%s\n%s" % [game.fabricator_parts_text(), game.fabricator_state_text()]
 			elif building.kind == VaultBuilding.Kind.AIR_RECYCLER:
 				inspector_state.text += "\nO2 recovery: +%.1f%%/s" % OxygenSystem.RECYCLER_OUTPUT_PER_SECOND
 			elif building.kind == VaultBuilding.Kind.MEDICAL_BED:
@@ -5208,7 +5249,8 @@ func away_summary(report: Dictionary) -> Array:
 		var earned := 0 if bool(report.get("rolled_back", false)) else int(report.get("reclaimed_salvage", 0))
 		var recruited: Array = [] if bool(report.get("rolled_back", false)) else report.get("recruits", [])
 		var contracted: Array = [] if bool(report.get("rolled_back", false)) else report.get("contracts", [])
-		if earned > 0 or not recruited.is_empty() or not contracted.is_empty():
+		var fabricated := 0 if bool(report.get("rolled_back", false)) else int(report.get("fabricated_parts", 0))
+		if earned > 0 or not recruited.is_empty() or not contracted.is_empty() or fabricated > 0:
 			# Under a day nothing else is reported, but Reclaimer income and a recruit are real: say so,
 			# never "Nothing changed".
 			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
@@ -5218,6 +5260,8 @@ func away_summary(report: Dictionary) -> Array:
 				lines.append([VaultAway.contracts_line(contracted), "reward"])
 			if earned > 0:
 				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
+			if fabricated > 0:
+				lines.append([VaultAway.fabricator_line(fabricated), "muted"])
 			return lines
 		lines.append([AWAY_STEADY_TEXT, "lead"])
 		return lines
@@ -5238,6 +5282,8 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([" · ".join(losses), "loss"])
 		if int(report.get("reclaimed_salvage", 0)) > 0:
 			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
+		if int(report.get("fabricated_parts", 0)) > 0:
+			lines.append([VaultAway.fabricator_line(int(report.fabricated_parts)), "muted"])
 		var recruits: Array = report.get("recruits", [])
 		if not recruits.is_empty():
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
@@ -5255,6 +5301,9 @@ func away_summary(report: Dictionary) -> Array:
 				lines.append(["The crew are doing well", "body"])
 			else:
 				lines.append(["Lowest mood: %s %d" % [str(report.get("lowest_name", "")), int(report.get("lowest_mood", 0))], "body"])
+	if days <= 0 and not stop.is_empty() and int(report.get("fabricated_parts", 0)) > 0:
+		# A same-day danger stop skips both branches above; its parts are still real.
+		lines.append([VaultAway.fabricator_line(int(report.fabricated_parts)), "muted"])
 	if not stop.is_empty():
 		var day := int(report.get("day_to", 0))
 		# The fact and the advice are separate rows, so the advice never wraps "Next." onto a row alone.
@@ -6029,6 +6078,16 @@ func _show_fixture_controls(building: VaultBuilding) -> void:
 
 
 func _show_fixture_upgrade(building: VaultBuilding) -> void:
+	if _mk3_row_offered(building):
+		fixture_upgrade_row.visible = true
+		fixture_upgrade_button.text = RECLAIMER_MK3_FIT_TEXT
+		fixture_upgrade_button.disabled = not game.can_fit_reclaimer_mk3(building.building_id)
+		fixture_upgrade_button.tooltip_text = (
+			"1 salvage every %d s instead of %d s · same %d power. Parts are not refunded." % [roundi(VaultBuilding.RECLAIMER_MK3_SECONDS), roundi(VaultBuilding.RECLAIMER_MK2_SECONDS), building.get_base_power_demand()]
+			if not fixture_upgrade_button.disabled
+			else "Needs %d parts (have %d)." % [VaultGame.RECLAIMER_MK3_PARTS, game.fabricator_parts]
+		)
+		return
 	var offered := building.can_take_upgrade() and game.is_upgrade_unlocked(building.kind) and game.breach_system.is_sealed() and not game.ended
 	fixture_upgrade_row.visible = offered
 	if not offered:
@@ -6835,8 +6894,23 @@ func _crew_can_reach(cell: Vector2i) -> bool:
 
 func _on_fixture_upgrade_pressed() -> void:
 	var building := game.get_building_by_id(game.selected_building_id)
-	if building != null:
-		game.upgrade_building(building.building_id)
+	if building == null:
+		return
+	if _mk3_row_offered(building):
+		game.fit_reclaimer_mk3(building.building_id)
+		return
+	game.upgrade_building(building.building_id)
+
+
+# Reclaimer Mk II at rank 13: the upgrade row offers the parts-only Mk III fit instead of nothing.
+func _mk3_row_offered(building: VaultBuilding) -> bool:
+	return (
+		game.fabricator_unlocked()
+		and building.kind == VaultBuilding.Kind.RECLAIMER
+		and building.complete
+		and not building.is_emergency_core
+		and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX
+	)
 
 
 func _hide_fixture_controls() -> void:
@@ -7147,6 +7221,8 @@ func keep_running_default_step() -> Dictionary:
 
 # The keep-running fallback: place Reclaimers up to the cap (also while the Annex builds), then keep running.
 const RECLAIMER_INSPECTOR_TEXT := "+1 salvage per 8 s\nMk II: 1 per 5 s"
+const RECLAIMER_MK3_INSPECTOR_TEXT := "Mk III: +1 salvage per 3 s\nFitted with 6 Fabricator parts"
+const RECLAIMER_MK3_FIT_TEXT := "FIT MK III · 6 PARTS"
 const RECLAIMER_NEXT := {
 	"first": "Next: YOU place a Reclaimer · THEY earn salvage",
 	"more": "Next: YOU place Reclaimer %d/%d · THEY earn more salvage",
@@ -7179,6 +7255,10 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 		# PRIME WORKS (slice 5): only when a mark can buy a level right now.
 		if game.prime_purchasable():
 			return {"text": PRIME_WORKS_TEXT.next, "tool": "select"}
+		# FABRICATOR (slice 6): after Prime Works, before the contract lines.
+		var fab_step := _fabricator_next_step()
+		if not fab_step.is_empty():
+			return fab_step
 		var n := game.contract_number()
 		if game.contract_active:
 			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"}
@@ -7187,6 +7267,31 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 		if game.contracts_done < VaultGame.CONTRACT_MAX_DONE:
 			return {"text": CONTRACT_TEXT.short_next % n, "tool": "select"}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
+
+
+const FABRICATOR_NEXT := {
+	"place": "Next: YOU place the Fabricator · THEY turn salvage into parts",
+	"power": "Next: YOU power the Fabricator · THEY make parts",
+	"fit": "Next: YOU fit a Reclaimer Mk III · THEY earn faster",
+}
+
+
+# {} when the Fabricator chain has nothing for the player to do right now. A manually disabled
+# Fabricator never nags; with little salvage the contract lines keep the step.
+func _fabricator_next_step() -> Dictionary:
+	if not game.fabricator_unlocked():
+		return {}
+	var fab := game.get_fabricator()
+	var place_cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.FABRICATOR])
+	if fab == null and game.fabricator_parts_needed() > 0 and game.food_plan_spendable() >= place_cost:
+		return {"text": FABRICATOR_NEXT.place, "tool": FAB_TOOL}
+	if fab != null and fab.complete and not fab.powered and not fab.manually_disabled:
+		return {"text": FABRICATOR_NEXT.power, "tool": "select"}
+	if game.fabricator_parts >= VaultGame.RECLAIMER_MK3_PARTS:
+		for building: VaultBuilding in game.buildings:
+			if building.kind == VaultBuilding.Kind.RECLAIMER and building.complete and not building.is_emergency_core and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX:
+				return {"text": FABRICATOR_NEXT.fit, "tool": "select"}
+	return {}
 
 
 # A built Reclaimer shed for power earns nothing: name the fix (a Charge Node) instead of "keep running".

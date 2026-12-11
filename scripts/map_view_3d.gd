@@ -1020,6 +1020,14 @@ func _make_building_proxy(kind: int) -> Node3D:
 			_fixture_box(root, "Housing", Vector3(8.4, 5.2, 7.2), Vector3(0, 3.4, 0), Color("b8913f"))
 			_fixture_box(root, "Hopper", Vector3(6.0, 1.6, 5.0), Vector3(0, 6.8, -0.6), steel)
 			_fixture_box(root, "Strip", Vector3(5.2, 0.8, 0.15), Vector3(0, 3.6, 3.68), Color("efc56b"), true)
+		VaultBuilding.Kind.FABRICATOR:
+			# A slate-blue parts press (placeholder boxes); its strip glows only while a paid batch runs powered.
+			_fixture_box(root, "Foot", Vector3(10.4, 0.8, 8.8), Vector3(0, 0.4, 0), dark_steel)
+			_fixture_box(root, "Housing", Vector3(9.2, 4.6, 7.6), Vector3(0, 3.1, 0), Color("4f5f73"))
+			_fixture_box(root, "PressLeft", Vector3(2.6, 3.2, 3.0), Vector3(-2.6, 7.0, -0.8), steel)
+			_fixture_box(root, "PressRight", Vector3(2.6, 3.2, 3.0), Vector3(2.6, 7.0, -0.8), steel)
+			_fixture_box(root, "PartsTray", Vector3(6.4, 0.8, 2.4), Vector3(0, 5.8, 2.4), Color("9fb4c8"))
+			_fixture_box(root, FAB_STRIP_NAME, Vector3(6.0, 0.8, 0.15), Vector3(0, 3.0, 3.88), Color("7fe0ff"), true)
 	return root
 
 
@@ -1061,9 +1069,11 @@ func _sync_fixture_appearance(root: Node3D, building: VaultBuilding) -> void:
 		mat.emission = part.get_meta("original_emission")
 		mat.emission_energy_multiplier = part.get_meta("original_emission_energy")
 		mat.emission_enabled = bool(part.get_meta("powered_emitter")) and building.complete and building.powered and not building.manually_disabled
-		if part.name == MK2_TRIM_NAME:
-			# The Mk II trim glows whenever the fixture is working, consumer or not.
+		if part.name == MK2_TRIM_NAME or part.name == MK3_TRIM_NAME:
+			# The Mk II / Mk III trim glows whenever the fixture is working, consumer or not.
 			mat.emission_enabled = building.complete and not inactive and not building.manually_disabled
+		elif part.name == FAB_STRIP_NAME:
+			mat.emission_enabled = building.fabricating and building.complete and building.powered and not building.manually_disabled
 
 
 # Midgame slice 4: a fitted Mk II fixture wears a thin salvage-gold ring at its foot, glowing
@@ -1072,6 +1082,12 @@ func _sync_fixture_appearance(root: Node3D, building: VaultBuilding) -> void:
 const MK2_TRIM_NAME := "MkIITrim"
 const MK2_TRIM_COLOR := Color("efc56b")
 const MK2_TRIM_ENERGY := 0.9
+# Reclaimer Mk III (slice 6): a second, ice-white ring above the gold Mk II ring, so III never reads as II.
+# Added and removed from upgrade_tier on every sync, so a reused proxy follows III <-> II on reload.
+const MK3_TRIM_NAME := "MkIIITrim"
+const MK3_TRIM_COLOR := Color("cdeffa")
+const MK3_TRIM_ENERGY := 1.1
+const FAB_STRIP_NAME := "FabStrip"
 
 
 func _sync_mk2_trim(root: Node3D, building: VaultBuilding) -> void:
@@ -1091,6 +1107,22 @@ func _sync_mk2_trim(root: Node3D, building: VaultBuilding) -> void:
 	elif not wants and trim != null:
 		root.remove_child(trim)
 		trim.queue_free()
+	var trim3 := root.get_node_or_null(MK3_TRIM_NAME) as MeshInstance3D
+	var wants3 := building.kind == VaultBuilding.Kind.RECLAIMER and building.upgrade_tier >= VaultBuilding.RECLAIMER_TIER_MK3
+	if wants3 and trim3 == null:
+		var ring3 := TorusMesh.new()
+		var radius3 := get_hex_prism_radius()
+		ring3.outer_radius = radius3 * 0.70
+		ring3.inner_radius = radius3 * 0.58
+		ring3.rings = 24
+		ring3.ring_segments = 6
+		_fixture_part(root, MK3_TRIM_NAME, ring3, Vector3(0, 1.1, 0), MK3_TRIM_COLOR, true)
+		trim3 = root.get_node(MK3_TRIM_NAME) as MeshInstance3D
+		trim3.scale = Vector3(1.0, 0.35, 1.0)
+		trim3.set_meta("original_emission_energy", MK3_TRIM_ENERGY)
+	elif not wants3 and trim3 != null:
+		root.remove_child(trim3)
+		trim3.queue_free()
 
 
 func _building_color_for_kind(kind: int) -> Color:
@@ -1115,6 +1147,8 @@ func _building_color_for_kind(kind: int) -> Color:
 			return Color(0.85, 0.87, 0.88)
 		VaultBuilding.Kind.RECLAIMER:
 			return Color(0.94, 0.77, 0.42)
+		VaultBuilding.Kind.FABRICATOR:
+			return Color(0.62, 0.71, 0.78)
 	return Color.WHITE
 
 

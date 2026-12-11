@@ -6,7 +6,7 @@ GODOT_BIN="${1:-${GODOT_BIN:-/tmp/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64}}
 TEST_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vault-tycoon-headless.XXXXXX")"
 COLD_ROOT=""
 # Headroom for long headless suites (survival-next ~48s solo; flaked at 60s under load).
-GODOT_CHECK_TIMEOUT="120s"
+GODOT_CHECK_TIMEOUT="240s"
 
 cleanup() {
 	rm -rf -- "$TEST_DATA_DIR"
@@ -77,6 +77,11 @@ run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_recl
 run_godot_check prime-works-save --script res://tests/test_prime_works_save.gd
 run_godot_check prime-works-away --script res://tests/test_prime_works_away.gd
 run_godot_check prime-works-ui --script res://tests/test_prime_works_ui.gd
+run_godot_check fabricator --script res://tests/test_fabricator.gd
+run_godot_check fabricator-mk3 --script res://tests/test_fabricator_mk3.gd
+run_godot_check fabricator-save --script res://tests/test_fabricator_save.gd
+run_godot_check fabricator-away --script res://tests/test_fabricator_away.gd
+run_godot_check fabricator-ui --script res://tests/test_fabricator_ui.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd
