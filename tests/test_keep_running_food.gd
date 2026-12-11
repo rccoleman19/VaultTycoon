@@ -393,10 +393,9 @@ func _test_recovery() -> void:
 		_set_work(game, "cook", 3)
 		_calm(game)
 		game.food_system.meals = 20
-		_assert_equal(_next(game), RECLAIMER_NEXT if open else ANNEX_NEXT, "fed again, affordable Air needs no reclamation (%s)" % _label(open))
+		_assert_equal(_next(game), RECLAIMER_NEXT, "fed again, affordable Air needs no reclamation (%s)" % _label(open))
 		_assert_true(game.start_reclamation(), "follow reclamation before the keep-running default (%s)" % _label(open))
-		var expected := PlayerOrders.RECLAIMER_NEXT.first if open else PlayerOrders.ANNEX_TEXT.next
-		_assert_equal(_next(game), expected, "fed again, the %s Next returns" % ("Reclaimer" if open else "Annex"))
+		_assert_equal(_next(game), PlayerOrders.RECLAIMER_NEXT.first, "fed again, the Reclaimer Next returns (%s)" % _label(open))
 		_dispose(game)
 
 
@@ -454,7 +453,7 @@ func _test_opening_gives_way() -> void:
 		game.set_tool("select")
 		var primary: Dictionary = game.player_orders._primary_next_step()
 		_assert_equal(str(primary.text), OPENING_DIG_NEXT, "affordable Air keeps the underlying opening bunk instruction (%s)" % _label(open))
-		_assert_equal(_next(game), RECLAIMER_NEXT if open else ANNEX_NEXT, "affordable Air preserves the keep-running default (%s)" % _label(open))
+		_assert_equal(_next(game), RECLAIMER_NEXT, "affordable Air preserves the keep-running default (%s)" % _label(open))
 		_assert_true(game.start_reclamation(), "player starts reclamation before checking opening-step precedence (%s)" % _label(open))
 		primary = game.player_orders._primary_next_step()
 		_assert_true(str(primary.text).begins_with("Next: YOU place") and "bunk" in str(primary.text), "the fixture's diagnosis is the opening bunk (%s): %s" % [_label(open), primary.text])

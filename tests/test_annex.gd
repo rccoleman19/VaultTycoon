@@ -90,7 +90,8 @@ func _test_card() -> void:
 	game.player_orders.refresh()
 	game.keep_running_seconds += 3.0
 	game.player_orders.refresh()
-	_assert_equal(game.player_orders.objective_label.text, "Next: YOU set the meal reserve · THEY build the Annex", "then Next points at the Annex")
+	# While the Annex builds, an empty vault is pointed at its first Reclaimer (RECLAIMER FOLLOW-UP item 1).
+	_assert_equal(game.player_orders.objective_label.text, PlayerOrders.RECLAIMER_NEXT.first, "then Next points at the first Reclaimer while the Annex builds")
 	_dispose(game)
 	game = _spawn_game()
 	game.begin_shift()

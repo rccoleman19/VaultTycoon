@@ -13,6 +13,7 @@ const AWAY_CARD_WIDTH := 520.0
 # 520 less the 24 px side margins and the 3 px border.
 const AWAY_CONTENT_WIDTH := 466.0
 const AWAY_STEADY_TEXT := "The crew held the vault steady. Nothing changed."
+const AWAY_STEADY_EARNED_TEXT := "The crew held the vault steady."
 const AWAY_CAP_TEXT := "Time away beyond 3 h isn't counted."
 const AWAY_TICKS_PER_DAY := 400
 
@@ -1394,6 +1395,7 @@ func _paint_hud() -> void:
 	var step: Dictionary = objective_step
 	power_label.text = game.power_grid.get_status_text()
 	power_label.add_theme_color_override("font_color", Color("ef6860") if game.power_grid.brownout_active else Color("75d4b4"))
+	_fit_resource_label()
 	_refresh_power_detail()
 	pause_button.text = "RESUME" if game.user_paused else "PAUSE"
 	var active_help := game.status_message if game.status_message_left > 0.0 else game._tool_help(game.active_tool)
@@ -5146,6 +5148,12 @@ func away_summary(report: Dictionary) -> Array:
 	var days := int(report.get("day_to", 0)) - int(report.get("day_from", 0))
 	var stop := str(report.get("stop", ""))
 	if bool(report.get("rolled_back", false)) or (days <= 0 and stop.is_empty()):
+		var earned := 0 if bool(report.get("rolled_back", false)) else int(report.get("reclaimed_salvage", 0))
+		if earned > 0:
+			# Under a day nothing else is reported, but Reclaimer income is real: say so, never "Nothing changed".
+			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
+			lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
+			return lines
 		lines.append([AWAY_STEADY_TEXT, "lead"])
 		return lines
 	if days > 0:
@@ -5996,6 +6004,10 @@ func _upgrade_offer_target() -> VaultBuilding:
 		var target := _first_fittable(kind)
 		if target != null:
 			return target
+	# A Reclaimer's Mk II (5 s instead of 8 s) is offered last, and only once the stock can pay it.
+	var reclaimer := _first_fittable(VaultBuilding.Kind.RECLAIMER)
+	if reclaimer != null and game.food_plan_spendable() >= reclaimer.get_upgrade_cost():
+		return reclaimer
 	return null
 
 
@@ -6220,6 +6232,8 @@ func upgrade_offer_text(target: VaultBuilding) -> String:
 			return "Charge Mk II · %d · +%d power" % [cost, VaultBuilding.CHARGE_MK2_OUTPUT - target.get_power_output()]
 		VaultBuilding.Kind.AIR_RECYCLER:
 			return "Air Mk II · %d salvage · -%d power" % [cost, target.get_base_power_demand() - VaultBuilding.AIR_MK2_POWER]
+		VaultBuilding.Kind.RECLAIMER:
+			return "Reclaimer Mk II · %d salvage" % cost
 	return "Grow Tray Mk II · %d salvage" % cost
 
 
@@ -6480,6 +6494,7 @@ const ALSO_NAMES := {
 	VaultBuilding.Kind.GROW_TRAY: "Grow Tray",
 	VaultBuilding.Kind.GENERATOR: "Charge",
 	VaultBuilding.Kind.AIR_RECYCLER: "Air",
+	VaultBuilding.Kind.RECLAIMER: "Reclaimer",
 }
 
 
@@ -6761,6 +6776,43 @@ func _on_tool_pressed(tool: String) -> void:
 
 
 const TOP_RESOURCE_MIN_WIDTH := 200.0
+const TOP_RESOURCE_MIN_FONT := 11
+
+
+# Width left for the resource stats once every other top-bar item has its own width.
+func resource_label_room() -> float:
+	var room := hud_top_row.size.x
+	var shown := 0
+	for child: Node in hud_top_row.get_children():
+		var control := child as Control
+		if control == null or not control.visible:
+			continue
+		shown += 1
+		if control != resource_label:
+			room -= control.get_combined_minimum_size().x
+	return room - float(TOP_ROW_SEPARATION * maxi(0, shown - 1))
+
+
+# A won vault's stats (meals, runway, raw, SALVAGE) must read in full even beside a long BROWNOUT status:
+# when they would clip, the font steps down until they fit. Before the win nothing here runs.
+func _fit_resource_label() -> void:
+	if resource_label == null or hud_top_row == null:
+		return
+	var base_size := resource_label.get_theme_default_font_size()
+	if game == null or not game.keep_running:
+		if resource_label.has_theme_font_size_override("font_size"):
+			resource_label.remove_theme_font_size_override("font_size")
+		return
+	var font := resource_label.get_theme_font("font")
+	var room := resource_label_room() - 2.0
+	var size := base_size
+	while size > TOP_RESOURCE_MIN_FONT and font.get_string_size(resource_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > room:
+		size -= 1
+	if size == base_size:
+		if resource_label.has_theme_font_size_override("font_size"):
+			resource_label.remove_theme_font_size_override("font_size")
+	elif resource_label.get_theme_font_size("font_size") != size:
+		resource_label.add_theme_font_size_override("font_size", size)
 const TOP_ROW_SEPARATION := 8
 
 
@@ -6992,6 +7044,11 @@ func keep_running_default_step() -> Dictionary:
 	if game.comfort_pending():
 		return {"text": COMFORT_TEXT.next, "tool": "select"}
 	if game.annex_active():
+		# While the Annex builds, an actionable Reclaimer step (the first one, an affordable next one, or
+		# the power fix for a shed one) leads; with none to take, Next stays on the Annex.
+		var reclaimer_step := reclaimer_next_step(true)
+		if not reclaimer_step.is_empty():
+			return reclaimer_step
 		return {"text": ANNEX_TEXT.next, "tool": "select"}
 	if game.annex_done:
 		if game.milestones_active():
@@ -7002,23 +7059,48 @@ func keep_running_default_step() -> Dictionary:
 	return {"text": KEEP_RUNNING_TEXT.next, "tool": "select"}
 
 
-# The calm keep-running fallback after the Annex: place Reclaimers up to the cap, then keep running.
-const RECLAIMER_INSPECTOR_TEXT := "RECLAIMER · +1 salvage per 8 s (Mk II: 5 s)"
+# The keep-running fallback: place Reclaimers up to the cap (also while the Annex builds), then keep running.
+const RECLAIMER_INSPECTOR_TEXT := "+1 salvage per 8 s\nMk II: 1 per 5 s"
 const RECLAIMER_NEXT := {
 	"first": "Next: YOU place a Reclaimer · THEY earn salvage",
 	"more": "Next: YOU place Reclaimer %d/%d · THEY earn more salvage",
 	"full": "Next: YOU keep the vault running · THEY earn salvage",
+	"power": "Next: YOU place a Charge Node · THEY power the Reclaimer",
 }
 
 
-func reclaimer_next_step() -> Dictionary:
+# actionable_only: {} when there is nothing for the player to do about Reclaimers right now.
+func reclaimer_next_step(actionable_only := false) -> Dictionary:
 	var count := game.get_reclaimer_count()
 	if count <= 0:
 		return {"text": RECLAIMER_NEXT.first, "tool": RECLAIM_TOOL}
+	var power_step := _reclaimer_power_step()
+	if not power_step.is_empty():
+		return power_step
 	var cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER])
 	if count < VaultBuilding.RECLAIMER_CAP and game.food_plan_spendable() >= cost:
 		return {"text": RECLAIMER_NEXT.more % [count + 1, VaultBuilding.RECLAIMER_CAP], "tool": RECLAIM_TOOL}
+	if actionable_only:
+		return {}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
+
+
+# A built Reclaimer shed for power earns nothing: name the fix (a Charge Node) instead of "keep running".
+func _reclaimer_power_step() -> Dictionary:
+	var shed := false
+	for building: VaultBuilding in game.buildings:
+		if building.kind == VaultBuilding.Kind.RECLAIMER and building.complete and not building.manually_disabled and game.power_grid.is_building_shed(building.building_id):
+			shed = true
+			break
+	if not shed:
+		return {}
+	if _unfinished_charge_count() > 0:
+		return _charge_finish_step()
+	return {
+		"text": RECLAIMER_NEXT.power,
+		"tool": "generator",
+		"help": "The grid lacks available power for the Reclaimer. Place a Charge Node to add 7 power.",
+	}
 
 
 # Annex card (north star slice 2): progress bar, the two quotas, and a meal-reserve stepper.

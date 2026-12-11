@@ -88,7 +88,7 @@ func _test_inspector() -> void:
 	orders.refresh()
 	await _layout()
 	_assert_equal(orders.inspector_title.text, "RECLAIMER", "inspector title")
-	_assert_true(orders.inspector_state.text.contains("RECLAIMER · +1 salvage per 8 s (Mk II: 5 s)"), "inspector line: %s" % orders.inspector_state.text)
+	_assert_true(orders.inspector_state.text.contains("+1 salvage per 8 s\nMk II: 1 per 5 s"), "inspector line: %s" % orders.inspector_state.text)
 	_assert_true(orders.inspector_state.text.contains("Priority: OPTIONAL"), "inspector names the OPTIONAL tier")
 	_assert_true(orders.fixture_power_button.visible, "the power switch shows")
 	_assert_true(orders.fixture_upgrade_row.visible, "FIT MK II is offered without a wing order")
