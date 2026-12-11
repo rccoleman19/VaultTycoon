@@ -153,7 +153,15 @@ static func contracts_line(contracts: Array) -> String:
 	for number: Variant in contracts:
 		numbers.append(str(int(number)))
 	var rank := int(contracts[-1])
-	return "Contracts done · %s · rank %d %s" % [", ".join(numbers), rank, VaultGame.contract_title(rank)]
+	var line := "Contracts done · %s · rank %d %s" % [", ".join(numbers), rank, VaultGame.contract_title(rank)]
+	# PRIME WORKS: contract n ends at rank n, so count the mark ranks in the list (never from the last rank).
+	var marks := 0
+	for number: Variant in contracts:
+		if int(number) in VaultGame.PRIME_MARK_RANKS:
+			marks += 1
+	if marks > 0:
+		line += " · +%d Prime mark%s" % [marks, "" if marks == 1 else "s"]
+	return line
 
 
 static func _signed(value: int) -> String:

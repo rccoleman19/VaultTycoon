@@ -313,7 +313,7 @@ func _assert_same_without_contracts(game: VaultGame, label: String) -> void:
 	var orders := game.player_orders
 	orders.refresh()
 	await _layout()
-	var skip := [orders.contract_button, orders.contract_auto_box]
+	var skip := [orders.contract_button, orders.contract_auto_row]
 	for control: Control in skip:
 		_assert_false(control.visible, "%s: %s is hidden" % [label, control.name])
 	var with_controls := _rects(orders.annex_box, skip)
@@ -374,6 +374,8 @@ func _test_next_strings() -> void:
 	game.food_system.salvage = 10
 	_assert_equal(game.player_orders.keep_running_default_step().text, "Next: YOU keep the vault running · THEY earn salvage for Contract 2", "short: the earn line names contract 2")
 	game.contracts_done = 999
+	game.prime_expansion = 3
+	game.prime_broker = 3
 	_assert_equal(game.player_orders.keep_running_default_step().text, PlayerOrders.RECLAIMER_NEXT.full, "999: the old keep-running line")
 	_dispose(game)
 

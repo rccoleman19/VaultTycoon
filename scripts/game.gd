@@ -323,6 +323,24 @@ var contracts_done := 0
 var contract_active := false
 var contract_elapsed := 0.0
 var contract_auto := false
+# PRIME WORKS (slice 5): ranks 5-13 earn six Prime marks (derived from contracts_done, never stored) to
+# spend on two 3-level tracks, plus QUICK TURN steps that shorten contracts by themselves at ranks 7/10/13.
+const PRIME_WORKS_KEY := "prime_works"
+const PRIME_WORKS_VERSION := 1
+const PRIME_TRACK_MAX := 3
+const PRIME_MARK_RANKS := [5, 6, 8, 9, 11, 12]
+const QUICK_TURN_RANKS := [7, 10, 13]
+const QUICK_TURN_SECONDS := [360.0, 300.0, 240.0, 180.0]
+const PRIME_BROKER_STEP := 10
+const PRIME_COMPLETE_RANK := 13
+const PRIME_TRACKS := ["expansion", "broker"]
+const PRIME_MARK_SUFFIX := " · +1 Prime mark"
+const PRIME_QUICK_TURN_SUFFIX := " · QUICK TURN %s"
+const PRIME_COMPLETE_SUFFIX := " · WORKS COMPLETE"
+const PRIME_EXPANSION_STATUS := "PRIME WORKS: EXPANSION %d · Reclaimer slots %d"
+const PRIME_BROKER_STATUS := "PRIME WORKS: BROKER %d · contracts %d%% off"
+var prime_expansion := 0
+var prime_broker := 0
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -455,6 +473,7 @@ func start_away_catchup(ticks: int, away_seconds := 0) -> bool:
 	_away_report.capped = ticks >= VaultAway.CAP_TICKS or away_seconds > VaultAway.TIER2_END
 	_away_report.day_from = keep_running_day()
 	_away_running = true
+	player_orders.show_prime_works(false)
 	user_paused = true
 	_simulation_accumulator = 0.0
 	_dragging_camera = false
@@ -545,6 +564,7 @@ func _finish_away_catchup() -> void:
 		_away_report.recruits.clear()
 		_away_report.contracts.clear()
 		player_orders.show_work_priorities(false)
+		player_orders.show_prime_works(false)
 		tutorial_open = false
 		player_orders.show_briefing(false)
 		player_orders.hide_outcome()
@@ -641,6 +661,7 @@ func new_game(show_tutorial := false, start_seed := LEGACY_WING_SEED, start_subl
 	var seed_value := clampi(start_seed, LEGACY_WING_SEED, MAX_WING_SEED)
 	var level := WingRecords.BASE_SUBLEVEL if seed_value == LEGACY_WING_SEED else clampi(start_sublevel, WingRecords.DEEPEST_SUBLEVEL, WingRecords.BASE_SUBLEVEL)
 	player_orders.show_work_priorities(false)
+	player_orders.show_prime_works(false)
 	for building in buildings:
 		building.free()
 	for resident in residents:
@@ -1391,7 +1412,7 @@ func get_resident_by_id(resident_id: int) -> VaultResident:
 func toggle_resident_draft(resident_id: int) -> bool:
 	if away_active():
 		return false
-	if tutorial_open or ended or outcome == "death" or player_orders.is_help_open() or player_orders.is_work_priorities_open():
+	if tutorial_open or ended or outcome == "death" or player_orders.is_help_open() or player_orders.is_work_priorities_open() or player_orders.is_prime_works_open():
 		return false
 	if breach_system.phase == BreachSystem.Phase.WARNING and not breach_system.warning_acknowledged:
 		return false
@@ -1422,7 +1443,7 @@ func toggle_resident_draft(resident_id: int) -> bool:
 func issue_selected_resident_context_order(cell: Vector2i) -> bool:
 	if away_active():
 		return false
-	if ended or outcome == "death" or tutorial_open or player_orders.is_help_open() or player_orders.is_work_priorities_open() or not map_grid.is_inside(cell):
+	if ended or outcome == "death" or tutorial_open or player_orders.is_help_open() or player_orders.is_work_priorities_open() or player_orders.is_prime_works_open() or not map_grid.is_inside(cell):
 		return false
 	var resident := get_resident_by_id(selected_resident_id)
 	if resident == null or not resident.alive:
@@ -1595,6 +1616,7 @@ func load_game(path := "") -> bool:
 		# A restored outcome keeps its actions; only failed LOADs need fresh feedback.
 		_outcome_status_serial = _status_message_serial
 	player_orders.show_work_priorities(false)
+	player_orders.show_prime_works(false)
 	tutorial_open = false
 	user_paused = true
 	player_orders.show_briefing(false)
@@ -1654,6 +1676,12 @@ func create_snapshot() -> Dictionary:
 				"active": contract_active,
 				"elapsed": _contract_elapsed_tenths() if contract_active else 0,
 				"auto": contract_auto,
+			}
+		if prime_expansion > 0 or prime_broker > 0:
+			snapshot[PRIME_WORKS_KEY] = {
+				"version": PRIME_WORKS_VERSION,
+				"expansion": prime_expansion,
+				"broker": prime_broker,
 			}
 		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
 			snapshot[MILESTONES_KEY] = {
@@ -1802,6 +1830,11 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			contract_active = bool(contracts.active)
 			contract_elapsed = float(int(contracts.elapsed)) / 10.0
 			contract_auto = bool(contracts.auto)
+		# PRIME WORKS levels restore as saved; LOAD never buys (marks derive from the restored rank).
+		if snapshot.has(PRIME_WORKS_KEY):
+			var prime: Dictionary = snapshot[PRIME_WORKS_KEY]
+			prime_expansion = int(prime.expansion)
+			prime_broker = int(prime.broker)
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
 	ended = bool(snapshot.get("ended", false))
@@ -2152,6 +2185,8 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		return false
 	if snapshot.has(CONTRACTS_KEY) and not _valid_contracts_snapshot(snapshot):
 		return false
+	if snapshot.has(PRIME_WORKS_KEY) and not _valid_prime_works_snapshot(snapshot):
+		return false
 	if snapshot.has(AWAY_KEY):
 		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
 			return false
@@ -2180,10 +2215,11 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		if not _is_integer_in_range(entry.get("kind"), VaultBuilding.Kind.BED, VaultBuilding.Kind.RECLAIMER):
 			return false
 		# Reclaimers exist only in a kept-running vault, at most the INCOMING save's cap (blueprints included):
-		# RECLAIMER_CAP plus one slot per contract rank 1-4 from its validated "contracts" key.
+		# RECLAIMER_CAP plus one slot per contract rank 1-4 from its validated "contracts" key, plus its
+		# validated "prime_works" EXPANSION level.
 		if int(entry.kind) == VaultBuilding.Kind.RECLAIMER:
 			reclaimers += 1
-			if not snapshot.has(KEEP_RUNNING_KEY) or reclaimers > reclaimer_cap_for(_snapshot_contracts_done(snapshot)):
+			if not snapshot.has(KEEP_RUNNING_KEY) or reclaimers > reclaimer_cap_for(_snapshot_contracts_done(snapshot), _snapshot_prime_expansion(snapshot)):
 				return false
 		if entry.has("manually_disabled") and typeof(entry.manually_disabled) != TYPE_BOOL:
 			return false
@@ -2546,7 +2582,7 @@ func _input(event: InputEvent) -> void:
 	# silently change the focused work-priority cell.
 	if (
 		player_orders != null
-		and player_orders.is_work_priorities_open()
+		and (player_orders.is_work_priorities_open() or player_orders.is_prime_works_open())
 		and event.is_action_pressed("pause_game")
 	):
 		toggle_pause()
@@ -2572,6 +2608,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if player_orders.is_work_priorities_open():
 		if event.is_action_pressed("cancel_order"):
 			player_orders.show_work_priorities(false)
+		get_viewport().set_input_as_handled()
+		return
+	if player_orders.is_prime_works_open():
+		if event.is_action_pressed("cancel_order"):
+			player_orders.show_prime_works(false)
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("lighting_overlay"):
@@ -2677,7 +2718,7 @@ func acknowledge_breach_warning(resume_response: bool) -> void:
 
 func _update_camera(delta: float) -> void:
 	if outcome == "death" or (player_orders != null and (
-		player_orders.is_work_priorities_open() or player_orders.is_briefing_open()
+		player_orders.is_work_priorities_open() or player_orders.is_prime_works_open() or player_orders.is_briefing_open()
 	)):
 		_dragging_camera = false
 		return
@@ -2909,6 +2950,7 @@ func retry_day_checkpoint() -> bool:
 	death_recap = {}
 	player_orders.show_briefing(false)
 	player_orders.show_work_priorities(false)
+	player_orders.show_prime_works(false)
 	player_orders.hide_outcome()
 	status_message = "Day checkpoint restored. Resume when ready."
 	status_message_left = 5.0
@@ -3250,6 +3292,8 @@ func _reset_keep_running() -> void:
 	contract_active = false
 	contract_elapsed = 0.0
 	contract_auto = false
+	prime_expansion = 0
+	prime_broker = 0
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -4217,12 +4261,12 @@ static func contract_title(rank: int) -> String:
 	return CONTRACT_PRIME_TITLE % (rank - (CONTRACT_TITLES.size() - 1))
 
 
-static func reclaimer_cap_for(done: int) -> int:
-	return VaultBuilding.RECLAIMER_CAP + clampi(done, 0, CONTRACT_SLOT_RANKS)
+static func reclaimer_cap_for(done: int, expansion := 0) -> int:
+	return VaultBuilding.RECLAIMER_CAP + clampi(done, 0, CONTRACT_SLOT_RANKS) + clampi(expansion, 0, PRIME_TRACK_MAX)
 
 
 func reclaimer_cap() -> int:
-	return reclaimer_cap_for(contracts_done)
+	return reclaimer_cap_for(contracts_done, prime_expansion)
 
 
 func contracts_unlocked() -> bool:
@@ -4241,7 +4285,7 @@ func contract_meals_floor() -> int:
 func contract_signable() -> String:
 	if not contracts_unlocked() or ended or contract_active or contracts_done >= CONTRACT_MAX_DONE:
 		return "closed"
-	if food_system.salvage < contract_salvage(contract_number()) + CONTRACT_SALVAGE_FLOOR:
+	if food_system.salvage < contract_price(contract_number()) + CONTRACT_SALVAGE_FLOOR:
 		return "salvage"
 	if food_system.meals < contract_meals_floor():
 		return "meals"
@@ -4253,7 +4297,7 @@ func contract_signable() -> String:
 
 
 func contract_seconds_left() -> float:
-	return maxf(0.0, contract_seconds(contract_number()) - contract_elapsed) if contract_active else 0.0
+	return maxf(0.0, contract_duration(contract_number()) - contract_elapsed) if contract_active else 0.0
 
 
 func sign_contract() -> bool:
@@ -4273,12 +4317,12 @@ func _sign_contract() -> bool:
 	if contract_signable() != "":
 		return false
 	var n := contract_number()
-	var price := contract_salvage(n)
+	var price := contract_price(n)
 	food_system.salvage -= price
 	food_system.meals -= CONTRACT_MEALS
 	contract_active = true
 	contract_elapsed = 0.0
-	var seconds := int(contract_seconds(n))
+	var seconds := int(contract_duration(n))
 	status_message = CONTRACT_SIGNED_STATUS % [n, price, CONTRACT_MEALS, "%d:%02d" % [seconds / 60, seconds % 60]]
 	status_message_left = 6.0
 	return true
@@ -4289,7 +4333,7 @@ func _advance_contracts(delta_seconds: float) -> void:
 		return
 	if contract_active:
 		contract_elapsed += delta_seconds
-		if contract_elapsed >= contract_seconds(contract_number()) - 0.0001:
+		if contract_elapsed >= contract_duration(contract_number()) - 0.0001:
 			_complete_contract()
 	if contract_auto and not contract_active and contract_signable() == "":
 		_sign_contract()
@@ -4304,7 +4348,7 @@ func _complete_contract() -> void:
 	for resident in residents:
 		if resident.alive:
 			resident.needs.mood = minf(100.0, resident.needs.mood + CONTRACT_PAYDAY_MOOD)
-	status_message = CONTRACT_DONE_STATUS % [n, contracts_done, contract_title(contracts_done), CONTRACT_SLOT_SUFFIX if contracts_done <= CONTRACT_SLOT_RANKS else ""]
+	status_message = CONTRACT_DONE_STATUS % [n, contracts_done, contract_title(contracts_done), contract_payoff_suffix(contracts_done)]
 	status_message_left = 10.0
 	_refresh_milestone_status()
 	if _away_running:
@@ -4321,6 +4365,115 @@ func _snapshot_contracts_done(snapshot: Dictionary) -> int:
 	if contracts is Dictionary and _is_integer_in_range(contracts.get("done"), 0, CONTRACT_MAX_DONE):
 		return int(contracts.done)
 	return 0
+
+
+# --- PRIME WORKS ---------------------------------------------------------------------------------
+
+static func _prime_x(done: int) -> int:
+	return clampi(done - CONTRACT_SLOT_RANKS, 0, PRIME_COMPLETE_RANK - CONTRACT_SLOT_RANKS)
+
+
+static func prime_marks_earned_for(done: int) -> int:
+	var x := _prime_x(done)
+	return x - floori(x / 3.0)
+
+
+static func quick_turn_level_for(done: int) -> int:
+	return floori(_prime_x(done) / 3.0)
+
+
+func prime_marks_earned() -> int:
+	return prime_marks_earned_for(contracts_done)
+
+
+func quick_turn_level() -> int:
+	return quick_turn_level_for(contracts_done)
+
+
+func prime_marks_available() -> int:
+	return prime_marks_earned() - prime_expansion - prime_broker
+
+
+func prime_works_complete() -> bool:
+	return contracts_done >= PRIME_COMPLETE_RANK and prime_expansion >= PRIME_TRACK_MAX and prime_broker >= PRIME_TRACK_MAX
+
+
+# True when a mark can buy a level right now (the WORKS button count and the Next step).
+func prime_purchasable() -> bool:
+	return prime_marks_available() > 0 and (prime_expansion < PRIME_TRACK_MAX or prime_broker < PRIME_TRACK_MAX)
+
+
+# BROKER: 10 points off the base price per level, to the nearest 10 salvage, halves up (integer math).
+static func contract_price_for(n: int, broker: int) -> int:
+	return (contract_salvage(n) * (10 - clampi(broker, 0, PRIME_TRACK_MAX)) + 50) / 100 * 10
+
+
+func contract_price(n: int) -> int:
+	return contract_price_for(n, prime_broker)
+
+
+# QUICK TURN: fixed by the contract number, so no purchase or rank change moves a running timer.
+static func contract_duration(n: int) -> float:
+	if n <= 2:
+		return contract_seconds(n)
+	return float(QUICK_TURN_SECONDS[quick_turn_level_for(n - 1)])
+
+
+static func contract_payoff_suffix(rank: int) -> String:
+	if rank <= CONTRACT_SLOT_RANKS:
+		return CONTRACT_SLOT_SUFFIX
+	if rank in PRIME_MARK_RANKS:
+		return PRIME_MARK_SUFFIX
+	var step := QUICK_TURN_RANKS.find(rank)
+	if step < 0:
+		return ""
+	var seconds := int(QUICK_TURN_SECONDS[step + 1])
+	var suffix := PRIME_QUICK_TURN_SUFFIX % ("%d:%02d" % [seconds / 60, seconds % 60])
+	return suffix + PRIME_COMPLETE_SUFFIX if rank == PRIME_COMPLETE_RANK else suffix
+
+
+# One level per call; marks are free to spend but never while away, ended or before contracts open.
+func buy_prime(track: String) -> bool:
+	if not contracts_unlocked() or ended or away_active() or not track in PRIME_TRACKS:
+		return false
+	if prime_marks_available() <= 0:
+		return false
+	if track == "expansion":
+		if prime_expansion >= PRIME_TRACK_MAX:
+			return false
+		prime_expansion += 1
+		status_message = PRIME_EXPANSION_STATUS % [prime_expansion, reclaimer_cap()]
+	else:
+		if prime_broker >= PRIME_TRACK_MAX:
+			return false
+		prime_broker += 1
+		status_message = PRIME_BROKER_STATUS % [prime_broker, prime_broker * PRIME_BROKER_STEP]
+	status_message_left = 6.0
+	return true
+
+
+# The incoming save's EXPANSION level for its LOAD cap (0 without a valid key; never live state).
+func _snapshot_prime_expansion(snapshot: Dictionary) -> int:
+	var prime: Variant = snapshot.get(PRIME_WORKS_KEY)
+	if prime is Dictionary and _is_integer_in_range(prime.get("expansion"), 0, PRIME_TRACK_MAX):
+		return int(prime.expansion)
+	return 0
+
+
+func _valid_prime_works_snapshot(snapshot: Dictionary) -> bool:
+	if not snapshot.has(CONTRACTS_KEY) or not _valid_contracts_snapshot(snapshot):
+		return false
+	var prime: Variant = snapshot[PRIME_WORKS_KEY]
+	if not prime is Dictionary or prime.size() != 3:
+		return false
+	for key: String in ["version", "expansion", "broker"]:
+		if not prime.has(key):
+			return false
+	if not _is_integer_in_range(prime.version, PRIME_WORKS_VERSION, PRIME_WORKS_VERSION):
+		return false
+	if not _is_integer_in_range(prime.expansion, 0, PRIME_TRACK_MAX) or not _is_integer_in_range(prime.broker, 0, PRIME_TRACK_MAX):
+		return false
+	return int(prime.expansion) + int(prime.broker) <= prime_marks_earned_for(_snapshot_contracts_done(snapshot))
 
 
 func _valid_contracts_snapshot(snapshot: Dictionary) -> bool:

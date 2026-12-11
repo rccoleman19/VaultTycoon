@@ -707,6 +707,7 @@ func _build_interface() -> void:
 	bottom_content.add_child(tool_status)
 
 	_build_work_priorities_board()
+	_build_prime_works_board()
 	_build_briefing()
 	_build_breach_warning()
 	_build_outcome()
@@ -1515,6 +1516,7 @@ func _paint_hud() -> void:
 	_refresh_milestones()
 	_refresh_roster()
 	_refresh_work_priorities_board()
+	_refresh_prime_works_board()
 	_refresh_crew_mood()
 	_refresh_lighting()
 	_refresh_oxygen()
@@ -1531,6 +1533,7 @@ func _open_suggested_tab(suggested: String) -> void:
 		or game.ended
 		or (game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged)
 		or is_work_priorities_open()
+		or is_prime_works_open()
 	):
 		return
 	if _has_processed_suggested_tool and suggested == _last_processed_suggested_tool:
@@ -4778,6 +4781,7 @@ func show_briefing(visible: bool, opening := false) -> void:
 	_refresh_briefing_presentation()
 	if visible:
 		show_work_priorities(false)
+		show_prime_works(false)
 		_refresh_checklist()
 		_configure_briefing_focus(opening)
 		_focus_first_briefing_control(opening)
@@ -5323,6 +5327,7 @@ func show_breach_warning(visible: bool) -> void:
 		if visible and breach_resume_button != null:
 			show_briefing(false)
 			show_work_priorities(false)
+			show_prime_works(false)
 			if right_scroll != null:
 				right_scroll.scroll_vertical = 0
 			breach_resume_button.grab_focus()
@@ -5343,6 +5348,8 @@ func show_work_priorities(visible: bool) -> void:
 	):
 		return
 	var was_visible := work_priorities_overlay.visible
+	if visible:
+		show_prime_works(false)
 	work_priorities_overlay.visible = visible
 	if visible:
 		_refresh_work_priorities_board()
@@ -5510,6 +5517,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 	outcome_replay_button.visible = game.wing_seed != 0
 	show_briefing(false)
 	show_work_priorities(false)
+	show_prime_works(false)
 	show_breach_warning(false)
 	outcome_panel.visible = true
 	_refresh_milestones()
@@ -5984,6 +5992,7 @@ func _resident_commands_blocked() -> bool:
 		or game.tutorial_open
 		or is_help_open()
 		or is_work_priorities_open()
+		or is_prime_works_open()
 		or game.ended
 		or (outcome_panel != null and outcome_panel.visible)
 		or (game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged)
@@ -7167,6 +7176,9 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 		return {"text": DEEP_WING_TEXT.funding_next, "tool": "select"}
 	# Contracts (slice 4) take over only this calm fallback.
 	if game.contracts_unlocked() and not game.ended:
+		# PRIME WORKS (slice 5): only when a mark can buy a level right now.
+		if game.prime_purchasable():
+			return {"text": PRIME_WORKS_TEXT.next, "tool": "select"}
 		var n := game.contract_number()
 		if game.contract_active:
 			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"}
@@ -7244,6 +7256,42 @@ const CONTRACT_TEXT := {
 }
 var contract_button: Button
 var contract_auto_box: CheckBox
+# PRIME WORKS (slice 5): a WORKS button beside AUTO-SIGN opens a modal on the Work Priorities pattern.
+const PRIME_WORKS_TEXT := {
+	"button": "WORKS",
+	"button_marks": "WORKS · %d",
+	"button_done": "WORKS · DONE",
+	"button_tooltip": "PRIME WORKS: spend Prime marks from ranks 5-12 on more Reclaimer slots or cheaper contracts.",
+	"title_marks": "PRIME WORKS · %d marks",
+	"title_mark": "PRIME WORKS · 1 mark",
+	"title_next": "PRIME WORKS · next mark at rank %d",
+	"title_finish": "PRIME WORKS · complete at rank %d",
+	"title_done": "PRIME WORKS COMPLETE",
+	"expansion": "EXPANSION",
+	"broker": "BROKER",
+	"quick": "QUICK TURN",
+	"expansion_next": "Reclaimer slots %d -> %d",
+	"expansion_max": "Reclaimer slots %d",
+	"broker_next": "Contracts %d%% off -> %d%% off",
+	"broker_max": "Contracts %d%% off",
+	"quick_next": "Contracts run %s · %s at rank %d",
+	"quick_max": "Contracts run %s",
+	"upgrade": "UPGRADE · 1 mark",
+	"footer": "Marks at ranks 5, 6, 8, 9, 11, 12. QUICK TURN arrives by itself at ranks 7, 10, 13.",
+	"close": "CLOSE",
+	"next": "Next: YOU open Prime Works · THEY grow the vault",
+}
+const PRIME_WORKS_WIDTH := 600.0
+var contract_auto_row: HBoxContainer
+var prime_works_button: Button
+var prime_works_overlay: Control
+var prime_works_panel: PanelContainer
+var prime_works_title: Label
+var prime_works_close_button: Button
+var prime_works_footer: Label
+# track -> {"effect": Label, "pips": Array[ColorRect], "button": Button (absent for QUICK TURN)}
+var prime_works_rows: Dictionary = {}
+var _prime_works_fit_queued := false
 var annex_box: VBoxContainer
 var annex_header: Label
 var annex_bar: ProgressBar
@@ -7488,7 +7536,31 @@ func _build_annex_card(parent: Control) -> void:
 		tight.content_margin_bottom = 0
 		contract_auto_box.add_theme_stylebox_override(state, tight)
 	contract_auto_box.toggled.connect(func(on: bool) -> void: game.set_contract_auto(on))
-	annex_box.add_child(contract_auto_box)
+	contract_auto_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# PRIME WORKS shares the AUTO-SIGN row: no new rail row, and no taller than the CheckBox alone.
+	contract_auto_row = HBoxContainer.new()
+	contract_auto_row.name = "ContractAutoRow"
+	contract_auto_row.visible = false
+	contract_auto_row.add_theme_constant_override("separation", 4)
+	annex_box.add_child(contract_auto_row)
+	contract_auto_row.add_child(contract_auto_box)
+	prime_works_button = Button.new()
+	prime_works_button.name = "PrimeWorksButton"
+	prime_works_button.visible = false
+	prime_works_button.flat = true
+	prime_works_button.text = PRIME_WORKS_TEXT.button
+	prime_works_button.tooltip_text = PRIME_WORKS_TEXT.button_tooltip
+	prime_works_button.add_theme_font_size_override("font_size", 12)
+	prime_works_button.add_theme_color_override("font_color", Color("efc56b"))
+	for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled", "focus"]:
+		var tight := StyleBoxEmpty.new()
+		tight.content_margin_left = 2
+		tight.content_margin_right = 2
+		tight.content_margin_top = 0
+		tight.content_margin_bottom = 0
+		prime_works_button.add_theme_stylebox_override(state, tight)
+	prime_works_button.pressed.connect(show_prime_works.bind(true))
+	contract_auto_row.add_child(prime_works_button)
 
 
 func annex_header_text() -> String:
@@ -7503,6 +7575,8 @@ func _refresh_annex() -> void:
 		deep_wing_button.visible = false
 		contract_button.visible = false
 		contract_auto_box.visible = false
+		contract_auto_row.visible = false
+		prime_works_button.visible = false
 		return
 	var open := game.annex_done
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
@@ -7514,6 +7588,8 @@ func _refresh_annex() -> void:
 	var contracts_shown := deep_wing_shown and game.contracts_unlocked()
 	contract_button.visible = contracts_shown and not game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE
 	contract_auto_box.visible = contracts_shown
+	contract_auto_row.visible = contracts_shown
+	prime_works_button.visible = contracts_shown and game.contracts_done >= VaultGame.CONTRACT_SLOT_RANKS
 	if deep_wing_shown:
 		return
 	if room_short > 0:
@@ -7583,7 +7659,7 @@ func contract_header_text() -> String:
 func contract_short_text(reason: String) -> String:
 	match reason:
 		"salvage":
-			return CONTRACT_TEXT.salvage % (VaultGame.contract_salvage(game.contract_number()) + VaultGame.CONTRACT_SALVAGE_FLOOR)
+			return CONTRACT_TEXT.salvage % (game.contract_price(game.contract_number()) + VaultGame.CONTRACT_SALVAGE_FLOOR)
 		"meals":
 			return CONTRACT_TEXT.meals % game.contract_meals_floor()
 		"blueprint":
@@ -7598,18 +7674,255 @@ func _refresh_contracts() -> void:
 	var n := game.contract_number()
 	annex_header.text = contract_header_text()
 	if game.contract_active:
-		annex_bar.value = clampf(game.contract_elapsed / VaultGame.contract_seconds(n), 0.0, 1.0)
+		annex_bar.value = clampf(game.contract_elapsed / VaultGame.contract_duration(n), 0.0, 1.0)
 	else:
-		var price := VaultGame.contract_salvage(n)
+		var price := game.contract_price(n)
 		var reason := game.contract_signable()
 		contract_button.text = CONTRACT_TEXT.sign % [n, price, VaultGame.CONTRACT_MEALS]
 		contract_button.disabled = reason != ""
-		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_seconds(n))
+		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_duration(n))
 		var short := contract_short_text(reason)
 		contract_button.tooltip_text = tooltip if short.is_empty() else "%s\n%s" % [short, tooltip]
 		annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(price + VaultGame.CONTRACT_SALVAGE_FLOOR), 0.0, 1.0)
 	contract_auto_box.set_pressed_no_signal(game.contract_auto)
 	contract_auto_box.disabled = game.away_active()
+	prime_works_button.text = prime_works_button_text()
+	prime_works_button.disabled = game.away_active()
+
+
+func prime_works_button_text() -> String:
+	if game.prime_works_complete():
+		return PRIME_WORKS_TEXT.button_done
+	var marks := game.prime_marks_available()
+	return PRIME_WORKS_TEXT.button_marks % marks if marks > 0 else PRIME_WORKS_TEXT.button
+
+
+func prime_works_title_text() -> String:
+	if game.prime_works_complete():
+		return PRIME_WORKS_TEXT.title_done
+	var marks := game.prime_marks_available()
+	if marks > 0:
+		return PRIME_WORKS_TEXT.title_mark if marks == 1 else PRIME_WORKS_TEXT.title_marks % marks
+	for rank: int in VaultGame.PRIME_MARK_RANKS:
+		if rank > game.contracts_done:
+			return PRIME_WORKS_TEXT.title_next % rank
+	return PRIME_WORKS_TEXT.title_finish % VaultGame.PRIME_COMPLETE_RANK
+
+
+# The three track lines of the modal, live (also read by tests).
+func prime_works_effect_text(track: String) -> String:
+	match track:
+		"expansion":
+			if game.prime_expansion >= VaultGame.PRIME_TRACK_MAX:
+				return PRIME_WORKS_TEXT.expansion_max % game.reclaimer_cap()
+			return PRIME_WORKS_TEXT.expansion_next % [game.reclaimer_cap(), game.reclaimer_cap() + 1]
+		"broker":
+			var off := game.prime_broker * VaultGame.PRIME_BROKER_STEP
+			if game.prime_broker >= VaultGame.PRIME_TRACK_MAX:
+				return PRIME_WORKS_TEXT.broker_max % off
+			return PRIME_WORKS_TEXT.broker_next % [off, off + VaultGame.PRIME_BROKER_STEP]
+	var level := game.quick_turn_level()
+	var now := contract_clock(float(VaultGame.QUICK_TURN_SECONDS[level]))
+	if level >= VaultGame.PRIME_TRACK_MAX:
+		return PRIME_WORKS_TEXT.quick_max % now
+	return PRIME_WORKS_TEXT.quick_next % [now, contract_clock(float(VaultGame.QUICK_TURN_SECONDS[level + 1])), int(VaultGame.QUICK_TURN_RANKS[level])]
+
+
+func _prime_track_level(track: String) -> int:
+	match track:
+		"expansion":
+			return game.prime_expansion
+		"broker":
+			return game.prime_broker
+	return game.quick_turn_level()
+
+
+func _build_prime_works_board() -> void:
+	prime_works_overlay = Control.new()
+	prime_works_overlay.name = "PrimeWorksOverlay"
+	prime_works_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	prime_works_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(prime_works_overlay)
+	var scrim := ColorRect.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.025, 0.045, 0.055, 0.72)
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	prime_works_overlay.add_child(scrim)
+	prime_works_panel = PanelContainer.new()
+	prime_works_panel.name = "PrimeWorksPanel"
+	prime_works_panel.set_anchors_preset(Control.PRESET_CENTER)
+	prime_works_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	prime_works_panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), 3))
+	prime_works_overlay.add_child(prime_works_panel)
+	var margin := MarginContainer.new()
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, WORK_BOARD_MARGIN)
+	prime_works_panel.add_child(margin)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 8)
+	margin.add_child(content)
+	content.minimum_size_changed.connect(_queue_fit_prime_works_panel)
+	prime_works_title = Label.new()
+	prime_works_title.name = "PrimeWorksTitle"
+	prime_works_title.add_theme_font_size_override("font_size", 24)
+	prime_works_title.add_theme_color_override("font_color", Color("efc56b"))
+	content.add_child(prime_works_title)
+	for track: String in ["expansion", "broker", "quick"]:
+		var row := HBoxContainer.new()
+		row.name = "PrimeWorksRow_%s" % track.capitalize()
+		row.add_theme_constant_override("separation", 8)
+		row.custom_minimum_size.y = 32
+		content.add_child(row)
+		var name_label := Label.new()
+		name_label.text = PRIME_WORKS_TEXT[track]
+		name_label.custom_minimum_size.x = 112
+		name_label.add_theme_color_override("font_color", Color("75d4b4"))
+		row.add_child(name_label)
+		var pips: Array[ColorRect] = []
+		for i in VaultGame.PRIME_TRACK_MAX:
+			var pip := ColorRect.new()
+			pip.name = "Pip%d" % (i + 1)
+			pip.custom_minimum_size = Vector2(12, 12)
+			pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(pip)
+			pips.append(pip)
+		var effect := Label.new()
+		effect.name = "Effect"
+		effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		effect.add_theme_font_size_override("font_size", 16)
+		row.add_child(effect)
+		var entry := {"effect": effect, "pips": pips}
+		if track != "quick":
+			var button := Button.new()
+			button.name = "Upgrade"
+			button.text = PRIME_WORKS_TEXT.upgrade
+			button.custom_minimum_size = Vector2(150, 32)
+			button.add_theme_font_size_override("font_size", 14)
+			button.pressed.connect(_on_prime_upgrade_pressed.bind(track))
+			row.add_child(button)
+			entry["button"] = button
+		prime_works_rows[track] = entry
+	prime_works_footer = Label.new()
+	prime_works_footer.name = "PrimeWorksFooter"
+	prime_works_footer.text = PRIME_WORKS_TEXT.footer
+	prime_works_footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prime_works_footer.add_theme_font_size_override("font_size", 14)
+	prime_works_footer.add_theme_color_override("font_color", Color("8faeb7"))
+	content.add_child(prime_works_footer)
+	prime_works_close_button = Button.new()
+	prime_works_close_button.name = "ClosePrimeWorks"
+	prime_works_close_button.text = PRIME_WORKS_TEXT.close
+	prime_works_close_button.custom_minimum_size = Vector2(142, 38)
+	prime_works_close_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	prime_works_close_button.pressed.connect(show_prime_works.bind(false))
+	content.add_child(prime_works_close_button)
+	prime_works_overlay.visible = false
+	_fit_prime_works_panel()
+
+
+func _queue_fit_prime_works_panel() -> void:
+	if _prime_works_fit_queued:
+		return
+	_prime_works_fit_queued = true
+	_fit_prime_works_panel.call_deferred()
+
+
+# The Work Priorities fit: width fixed, height = the settled content minimum, centred.
+func _fit_prime_works_panel() -> void:
+	_prime_works_fit_queued = false
+	if prime_works_panel == null:
+		return
+	var minimum := prime_works_panel.get_combined_minimum_size()
+	var height := minimum.y
+	var width := maxf(PRIME_WORKS_WIDTH, minimum.x)
+	var half_screen := get_viewport().get_visible_rect().size.y * 0.5 if is_inside_tree() else 360.0
+	var top := maxf(-height * 0.5, WORK_BOARD_SCREEN_PAD - half_screen)
+	prime_works_panel.offset_left = -width * 0.5
+	prime_works_panel.offset_right = width * 0.5
+	prime_works_panel.offset_top = top
+	prime_works_panel.offset_bottom = top + height
+
+
+func _refresh_prime_works_board() -> void:
+	if prime_works_overlay == null or not prime_works_overlay.visible:
+		return
+	prime_works_title.text = prime_works_title_text()
+	var marks := game.prime_marks_available()
+	for track: String in prime_works_rows:
+		var entry: Dictionary = prime_works_rows[track]
+		var level := _prime_track_level(track)
+		(entry.effect as Label).text = prime_works_effect_text(track)
+		var pips: Array = entry.pips
+		for i in pips.size():
+			(pips[i] as ColorRect).color = Color("efc56b") if i < level else Color("2c3a40")
+		if entry.has("button"):
+			var button := entry.button as Button
+			var shown := level < VaultGame.PRIME_TRACK_MAX
+			if button.visible != shown:
+				button.visible = shown
+			button.disabled = marks <= 0 or game.away_active()
+	# The Work Priorities focus policy: Tab, Shift+Tab and arrows cycle inside the modal, and focus that a
+	# purchase hid or disabled (or that left the modal) comes back to the first control.
+	var controls := _prime_works_focus_controls()
+	for index in controls.size():
+		var control := controls[index]
+		var previous := controls[(index - 1 + controls.size()) % controls.size()]
+		var next := controls[(index + 1) % controls.size()]
+		control.focus_previous = control.get_path_to(previous)
+		control.focus_next = control.get_path_to(next)
+		control.focus_neighbor_left = control.get_path_to(previous)
+		control.focus_neighbor_top = control.get_path_to(previous)
+		control.focus_neighbor_right = control.get_path_to(next)
+		control.focus_neighbor_bottom = control.get_path_to(next)
+	var focus_owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	if focus_owner == null or not focus_owner in controls:
+		controls[0].grab_focus()
+
+
+func _prime_works_focus_controls() -> Array[Control]:
+	var controls: Array[Control] = []
+	for track: String in ["expansion", "broker"]:
+		var button := prime_works_rows[track].button as Button
+		if button.visible and not button.disabled:
+			controls.append(button)
+	controls.append(prime_works_close_button)
+	return controls
+
+
+func _on_prime_upgrade_pressed(track: String) -> void:
+	game.buy_prime(track)
+	refresh()
+	_refresh_prime_works_board()
+
+
+func show_prime_works(visible: bool) -> void:
+	if prime_works_overlay == null:
+		return
+	if visible and (
+		game == null
+		or game.tutorial_open
+		or is_help_open()
+		or game.ended
+		or game.outcome == "death"
+		or game.away_active()
+		or not game.contracts_unlocked()
+		or (game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged)
+	):
+		return
+	var was_visible := prime_works_overlay.visible
+	if visible:
+		show_work_priorities(false)
+	prime_works_overlay.visible = visible
+	if visible:
+		_refresh_prime_works_board()
+		_fit_prime_works_panel()
+	elif was_visible:
+		get_viewport().gui_release_focus()
+
+
+func is_prime_works_open() -> bool:
+	return prime_works_overlay != null and prime_works_overlay.visible
 
 
 const MILESTONES_BODY_FONT_SIZE := 16

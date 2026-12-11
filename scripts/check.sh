@@ -72,6 +72,11 @@ run_godot_check contracts-reclaimer --script res://tests/test_contracts_reclaime
 run_godot_check contracts-save --script res://tests/test_contracts_save.gd
 run_godot_check contracts-away --script res://tests/test_contracts_away.gd
 run_godot_check contracts-ui --script res://tests/test_contracts_ui.gd
+run_godot_check prime-works --script res://tests/test_prime_works.gd
+run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_reclaimer.gd
+run_godot_check prime-works-save --script res://tests/test_prime_works_save.gd
+run_godot_check prime-works-away --script res://tests/test_prime_works_away.gd
+run_godot_check prime-works-ui --script res://tests/test_prime_works_ui.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd

@@ -177,7 +177,7 @@ func _test_payment() -> void:
 
 
 func _test_completion_tick() -> void:
-	for row: Array in [[0, 2400], [1, 3000], [2, 3600], [9, 3600]]:
+	for row: Array in [[0, 2400], [1, 3000], [2, 3600], [9, 3000]]:
 		var game := _unlocked()
 		game.contracts_done = int(row[0])
 		_signable(game)
@@ -229,7 +229,7 @@ func _test_titles() -> void:
 	for rank in titles.size():
 		_assert_equal(VaultGame.contract_title(rank), titles[rank], "rank %d is %s" % [rank, titles[rank]])
 	_assert_equal(VaultGame.contract_title(999), "VAULT PRIME ★995", "rank 999 is VAULT PRIME ★995")
-	for row: Array in [[0, "CONTRACT 1 DONE · rank 1 SCRAP POST · payday +10 mood · +1 Reclaimer slot"], [3, "CONTRACT 4 DONE · rank 4 DEEP HUB · payday +10 mood · +1 Reclaimer slot"], [4, "CONTRACT 5 DONE · rank 5 VAULT PRIME ★1 · payday +10 mood"]]:
+	for row: Array in [[0, "CONTRACT 1 DONE · rank 1 SCRAP POST · payday +10 mood · +1 Reclaimer slot"], [3, "CONTRACT 4 DONE · rank 4 DEEP HUB · payday +10 mood · +1 Reclaimer slot"], [4, "CONTRACT 5 DONE · rank 5 VAULT PRIME ★1 · payday +10 mood · +1 Prime mark"]]:
 		var game := _unlocked()
 		game.contracts_done = int(row[0])
 		_signable(game)
