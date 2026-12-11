@@ -5149,10 +5149,15 @@ func away_summary(report: Dictionary) -> Array:
 	var stop := str(report.get("stop", ""))
 	if bool(report.get("rolled_back", false)) or (days <= 0 and stop.is_empty()):
 		var earned := 0 if bool(report.get("rolled_back", false)) else int(report.get("reclaimed_salvage", 0))
-		if earned > 0:
-			# Under a day nothing else is reported, but Reclaimer income is real: say so, never "Nothing changed".
+		var recruited: Array = [] if bool(report.get("rolled_back", false)) else report.get("recruits", [])
+		if earned > 0 or not recruited.is_empty():
+			# Under a day nothing else is reported, but Reclaimer income and a recruit are real: say so,
+			# never "Nothing changed".
 			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
-			lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
+			if not recruited.is_empty():
+				lines.append([VaultAway.deep_wing_line(recruited), "reward"])
+			if earned > 0:
+				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
 			return lines
 		lines.append([AWAY_STEADY_TEXT, "lead"])
 		return lines
@@ -5173,6 +5178,9 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([" · ".join(losses), "loss"])
 		if int(report.get("reclaimed_salvage", 0)) > 0:
 			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
+		var recruits: Array = report.get("recruits", [])
+		if not recruits.is_empty():
+			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
@@ -7034,6 +7042,13 @@ func _is_default_step(step: Dictionary) -> bool:
 
 
 func keep_running_default_step() -> Dictionary:
+	var deep_short := game.annex_room_short() if game.deep_wing_waiting_for_room() else 0
+	if deep_short > 0:
+		return {
+			"text": DEEP_WING_TEXT.room_next % VaultGame.annex_room_cells_text(deep_short),
+			"help": DEEP_WING_TEXT.room_help % VaultGame.annex_room_cells_text(deep_short),
+			"tool": "dig",
+		}
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	if room_short > 0:
 		return {
@@ -7082,6 +7097,9 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 		return {"text": RECLAIMER_NEXT.more % [count + 1, VaultBuilding.RECLAIMER_CAP], "tool": RECLAIM_TOOL}
 	if actionable_only:
 		return {}
+	# Spec (b): the calm fallback at the full return with all four Reclaimers built.
+	if count >= VaultBuilding.RECLAIMER_CAP and game.deep_wing_available():
+		return {"text": DEEP_WING_TEXT.next, "tool": "select"}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
 
 
@@ -7117,6 +7135,18 @@ const ANNEX_TEXT := {
 	"room_next": "Next: YOU free %s · THEY open the Annex",
 	"room_help": "The Annex needs %s more without a fixture or stockpile zone. Dig rock [E] or clear a zone.",
 }
+# Deep Wing (salvage sink slice 2) rides on the Annex card: one BEGIN button, then the same header/bar.
+const DEEP_WING_TEXT := {
+	"begin": "BEGIN DEEP WING %s · %d salvage · %d meals",
+	"begin_tooltip": "Fund a new bunk, Grow Tray, Nutrient Station, Charge Node and crew member. Needs 4 free floor cells. Funding keeps 24 salvage in stock and uses the Annex's meal reserve.",
+	"header": "DEEP WING %s · meals %d/%d · salvage %d/%d",
+	"room": "DEEP WING %s READY · free %s",
+	"complete": "DEEP WING COMPLETE · %d crew",
+	"next": "Next: YOU begin the Deep Wing · THEY fund it",
+	"room_next": "Next: YOU free %s · THEY open the Deep Wing",
+	"room_help": "The Deep Wing needs %s more without a fixture or stockpile zone. Dig rock [E] or clear a zone.",
+}
+var deep_wing_button: Button
 var annex_box: VBoxContainer
 var annex_header: Label
 var annex_bar: ProgressBar
@@ -7304,6 +7334,16 @@ func _build_annex_card(parent: Control) -> void:
 	annex_plus_button.tooltip_text = "Keep more meals back for the crew."
 	annex_plus_button.pressed.connect(func() -> void: game.set_annex_reserve(game.annex_reserve + VaultGame.ANNEX_RESERVE_STEP))
 	row.add_child(annex_plus_button)
+	deep_wing_button = Button.new()
+	deep_wing_button.name = "DeepWingBegin"
+	deep_wing_button.flat = true
+	deep_wing_button.visible = false
+	deep_wing_button.clip_text = true
+	deep_wing_button.custom_minimum_size.y = 22
+	deep_wing_button.add_theme_font_size_override("font_size", 13)
+	deep_wing_button.tooltip_text = DEEP_WING_TEXT.begin_tooltip
+	deep_wing_button.pressed.connect(func() -> void: game.begin_deep_wing())
+	annex_box.add_child(deep_wing_button)
 
 
 func annex_header_text() -> String:
@@ -7315,10 +7355,17 @@ func _refresh_annex() -> void:
 		return
 	annex_box.visible = game.annex_active() or (game.keep_running and game.annex_done and not game.ended)
 	if not annex_box.visible:
+		deep_wing_button.visible = false
 		return
 	var open := game.annex_done
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
-	annex_minus_button.get_parent().visible = not open and room_short == 0
+	# Assigned once per refresh: hiding a control, even for a moment, drops its focus and any press.
+	var deep_wing_funding := open and room_short == 0 and game.deep_wing_stages() > 0 and game.deep_wing_active and not game.deep_wing_waiting_for_room()
+	annex_minus_button.get_parent().visible = (not open and room_short == 0) or deep_wing_funding
+	var deep_wing_shown := open and room_short == 0 and _refresh_deep_wing()
+	deep_wing_button.visible = deep_wing_shown and game.deep_wing_available()
+	if deep_wing_shown:
+		return
 	if room_short > 0:
 		annex_header.text = ANNEX_TEXT.room % VaultGame.annex_room_cells_text(room_short)
 		annex_bar.value = 1.0
@@ -7332,6 +7379,34 @@ func _refresh_annex() -> void:
 	annex_reserve_label.text = ANNEX_TEXT.reserve % game.annex_reserve
 	annex_minus_button.disabled = game.annex_reserve <= VaultGame.ANNEX_RESERVE_MIN
 	annex_plus_button.disabled = game.annex_reserve >= VaultGame.ANNEX_RESERVE_MAX
+
+
+# The Deep Wing states of the open Annex card; false leaves the card exactly as the Annex had it.
+func _refresh_deep_wing() -> bool:
+	var stages := game.deep_wing_stages()
+	if stages <= 0:
+		return false
+	var numeral := VaultGame.deep_wing_numeral(game.deep_wing_stage)
+	if game.deep_wing_waiting_for_room():
+		annex_header.text = DEEP_WING_TEXT.room % [numeral, VaultGame.annex_room_cells_text(game.annex_room_short())]
+		annex_bar.value = 1.0
+		return true
+	if game.deep_wing_active:
+		annex_header.text = DEEP_WING_TEXT.header % [numeral, game.deep_wing_meals, game.deep_wing_meals_quota(), game.deep_wing_salvage, game.deep_wing_salvage_quota()]
+		annex_bar.value = game.deep_wing_progress()
+		annex_reserve_label.text = ANNEX_TEXT.reserve % game.annex_reserve
+		annex_minus_button.disabled = game.annex_reserve <= VaultGame.ANNEX_RESERVE_MIN
+		annex_plus_button.disabled = game.annex_reserve >= VaultGame.ANNEX_RESERVE_MAX
+		return true
+	if game.deep_wing_stage >= stages:
+		annex_header.text = DEEP_WING_TEXT.complete % game.get_alive_count()
+		annex_bar.value = 1.0
+		return true
+	# Idle with a stage left: the Annex open header and bar stay, plus the button.
+	annex_header.text = ANNEX_TEXT.open % game.get_alive_count()
+	annex_bar.value = 1.0
+	deep_wing_button.text = DEEP_WING_TEXT.begin % [numeral, game.deep_wing_salvage_quota(), game.deep_wing_meals_quota()]
+	return true
 
 
 const MILESTONES_BODY_FONT_SIZE := 16

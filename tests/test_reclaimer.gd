@@ -232,7 +232,7 @@ func _test_next_fallback() -> void:
 	game.food_system.salvage = 500
 	_assert_true(game.place_blueprint(RK, _cell(game)), "fixture: blueprint 4")
 	step = orders.keep_running_default_step()
-	_assert_equal(step.text, "Next: YOU keep the vault running · THEY earn salvage", "4 built: keep running")
+	_assert_equal(step.text, "Next: YOU begin the Deep Wing · THEY fund it", "4 built: the Deep Wing begin line (Deep Wing spec, Next b)")
 	_assert_equal(step.tool, "select", "4 built: no build tool")
 	_dispose(game)
 

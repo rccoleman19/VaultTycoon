@@ -276,6 +276,29 @@ var annex_reserve := ANNEX_RESERVE_DEFAULT
 var annex_done := false
 var _annex_tick_left := ANNEX_TICK
 var _annex_trickle_left := ANNEX_TRICKLE_INTERVAL
+# Deep Wing (salvage sink after the Annex): staged crew recruits, each funded like the Annex at one
+# meal and one salvage per DEEP_WING_TICK, then a new resident and the Annex's crew kit.
+const DEEP_WING_KEY := "deep_wing"
+const DEEP_WING_VERSION := 1
+const DEEP_WING_TICK := 2.0
+const DEEP_WING_SALVAGE_FLOOR := 24
+const DEEP_WING_MEALS := [40, 50, 60]
+const DEEP_WING_SALVAGE := [240, 360, 540]
+const DEEP_WING_NAMES := ["Hale", "Ines", "Jory"]
+# Crew audit (deep-wing slice): the Work Priorities board shows six resident rows on a 1280x720
+# screen; a seventh row ends below the bottom edge. The crew ceiling is therefore 6, not 9.
+const DEEP_WING_MAX_CREW := 6
+const DEEP_WING_MAX_STAGES := 3
+const DEEP_WING_NUMERALS := ["I", "II", "III"]
+const DEEP_WING_BEGUN_STATUS := "DEEP WING %s begun: it takes %d salvage and %d meals."
+const DEEP_WING_ROOM_STATUS := "DEEP WING %s READY: free %s for its bunk, Grow Tray, Nutrient Station and Charge Node."
+const DEEP_WING_OPEN_STATUS := "DEEP WING %s OPEN: %s moves in. +Bunk, Grow Tray, Nutrient Station, Charge Node."
+var deep_wing_stage := 0
+var deep_wing_active := false
+var deep_wing_meals := 0
+var deep_wing_salvage := 0
+var _deep_wing_tick_left := DEEP_WING_TICK
+var _deep_wing_room_noted := 0
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -495,6 +518,7 @@ func _finish_away_catchup() -> void:
 		_away_report.claimed_salvage = 0
 		_away_report.feasts = 0
 		_away_report.reclaimed_salvage = 0
+		_away_report.recruits.clear()
 		player_orders.show_work_priorities(false)
 		tutorial_open = false
 		player_orders.show_briefing(false)
@@ -1590,6 +1614,14 @@ func create_snapshot() -> Dictionary:
 			"reserve": annex_reserve,
 			"done": annex_done,
 		}
+		if deep_wing_stage > 0 or deep_wing_active:
+			snapshot[DEEP_WING_KEY] = {
+				"version": DEEP_WING_VERSION,
+				"stage": deep_wing_stage,
+				"active": deep_wing_active,
+				"meals": deep_wing_meals,
+				"salvage": deep_wing_salvage,
+			}
 		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
 			snapshot[MILESTONES_KEY] = {
 				"version": 1,
@@ -1720,6 +1752,16 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			milestone_claimed_ids.assign(milestones.claimed)
 			milestone_anniversaries = int(milestones.anniversaries)
 		_reconcile_annex()
+		if snapshot.has(DEEP_WING_KEY):
+			var deep: Dictionary = snapshot[DEEP_WING_KEY]
+			deep_wing_stage = int(deep.stage)
+			deep_wing_active = bool(deep.active)
+			deep_wing_meals = int(deep.meals)
+			deep_wing_salvage = int(deep.salvage)
+			_deep_wing_tick_left = DEEP_WING_TICK
+			# `ended` is restored below: read the incoming value so a lost save never pays out on LOAD.
+			if not bool(snapshot.get("ended", false)):
+				_reconcile_deep_wing()
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
 	ended = bool(snapshot.get("ended", false))
@@ -1893,6 +1935,15 @@ static func max_crew_size(level: int, perk: String) -> int:
 	return starting_crew_size(level, perk) + ANNEX_RESIDENT_ROOM
 
 
+# LOAD's crew cap: the Annex resident plus one recruit per completed Deep Wing stage.
+static func max_crew_with_deep_wing(level: int, perk: String, stage: int) -> int:
+	return max_crew_size(level, perk) + stage
+
+
+static func deep_wing_stages_for(level: int, perk: String) -> int:
+	return clampi(DEEP_WING_MAX_CREW - (starting_crew_size(level, perk) + ANNEX_RESIDENT_ROOM), 0, DEEP_WING_MAX_STAGES)
+
+
 func _snapshot_perk(snapshot: Dictionary) -> String:
 	var data: Variant = snapshot.get("perk")
 	return str(data.get("id", "")) if data is Dictionary else ""
@@ -1985,7 +2036,7 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			return false
 	if snapshot.has("oxygen") and not oxygen_system.is_serialized_data_valid(oxygen_data):
 		return false
-	if resident_data.is_empty() or resident_data.size() > max_crew_size(_snapshot_sublevel(snapshot), _snapshot_perk(snapshot)):
+	if resident_data.is_empty() or resident_data.size() > max_crew_with_deep_wing(_snapshot_sublevel(snapshot), _snapshot_perk(snapshot), _snapshot_deep_wing_stage(snapshot)):
 		return false
 	var saved_cells: Variant = map_data.get("cells")
 	if not saved_cells is Array or saved_cells.size() != MapGrid.WIDTH * MapGrid.HEIGHT:
@@ -2057,6 +2108,8 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 			return false
 		if bool(annex.done) and (int(annex.meals) < ANNEX_MEALS or int(annex.salvage) < ANNEX_SALVAGE):
 			return false
+	if snapshot.has(DEEP_WING_KEY) and not _valid_deep_wing_snapshot(snapshot):
+		return false
 	if snapshot.has(AWAY_KEY):
 		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
 			return false
@@ -3109,6 +3162,7 @@ func _advance_keep_running(delta_seconds: float) -> void:
 	var day_before := keep_running_day()
 	keep_running_seconds += delta_seconds
 	_advance_annex(delta_seconds)
+	_advance_deep_wing(delta_seconds)
 	annex_welcome_left = maxf(0.0, annex_welcome_left - delta_seconds)
 	milestone_banner_left = maxf(0.0, milestone_banner_left - delta_seconds)
 	if keep_running_day() != day_before:
@@ -3141,6 +3195,12 @@ func _reset_keep_running() -> void:
 	_annex_tick_left = ANNEX_TICK
 	_annex_trickle_left = ANNEX_TRICKLE_INTERVAL
 	_annex_room_noted = 0
+	deep_wing_stage = 0
+	deep_wing_active = false
+	deep_wing_meals = 0
+	deep_wing_salvage = 0
+	_deep_wing_tick_left = DEEP_WING_TICK
+	_deep_wing_room_noted = 0
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -3867,13 +3927,19 @@ func annex_resident() -> VaultResident:
 func _grant_annex_payoff() -> void:
 	if annex_resident() != null or annex_room_short() > 0:
 		return
+	_spawn_crew_kit(annex_resident_id(), ANNEX_RESIDENT_NAME)
+
+
+# The crew kit the Annex and every Deep Wing stage grant: the four ANNEX_FIXTURES on free cells and a
+# new resident on the next free cell (or the chamber centre). Callers check room and idempotency.
+func _spawn_crew_kit(resident_id: int, resident_name: String) -> VaultResident:
 	var cells := _annex_free_cells(ANNEX_FIXTURES.size() + 1)
 	for index in mini(ANNEX_FIXTURES.size(), cells.size()):
 		_spawn_starting_fixture(ANNEX_FIXTURES[index], cells[index], false)
 	var spawn_cell: Vector2i = cells[-1] if cells.size() > ANNEX_FIXTURES.size() else map_grid.get_chamber_center()
 	var resident := VaultResident.new()
 	resident_root.add_child(resident)
-	resident.configure(annex_resident_id(), ANNEX_RESIDENT_NAME, spawn_cell, map_grid)
+	resident.configure(resident_id, resident_name, spawn_cell, map_grid)
 	resident.needs.food = 80.0
 	resident.needs.rest = 80.0
 	resident.died.connect(_on_resident_died)
@@ -3884,6 +3950,7 @@ func _grant_annex_payoff() -> void:
 	refresh_lighting(true)
 	oxygen_system.refresh_rates(residents, buildings, breach_system.is_open())
 	_refresh_milestone_status()
+	return resident
 
 
 func _annex_free_cells(count: int) -> Array[Vector2i]:
@@ -3914,3 +3981,137 @@ func _annex_free_cell_count(limit: int) -> int:
 		if count >= limit:
 			break
 	return count
+
+
+# --- Deep Wing ---------------------------------------------------------------------------------
+
+func deep_wing_stages() -> int:
+	return deep_wing_stages_for(sublevel, wing_perk)
+
+
+static func deep_wing_numeral(stage_index: int) -> String:
+	return DEEP_WING_NUMERALS[clampi(stage_index, 0, DEEP_WING_NUMERALS.size() - 1)]
+
+
+# The stage being funded (or next to begin), 0-based; quotas index by it.
+func deep_wing_meals_quota() -> int:
+	return int(DEEP_WING_MEALS[mini(deep_wing_stage, DEEP_WING_MAX_STAGES - 1)])
+
+
+func deep_wing_salvage_quota() -> int:
+	return int(DEEP_WING_SALVAGE[mini(deep_wing_stage, DEEP_WING_MAX_STAGES - 1)])
+
+
+func deep_wing_available() -> bool:
+	return keep_running and not ended and annex_done and not deep_wing_active and deep_wing_stage < deep_wing_stages()
+
+
+func deep_wing_progress() -> float:
+	return float(deep_wing_meals + deep_wing_salvage) / float(deep_wing_meals_quota() + deep_wing_salvage_quota())
+
+
+func deep_wing_quotas_met() -> bool:
+	return deep_wing_active and deep_wing_meals >= deep_wing_meals_quota() and deep_wing_salvage >= deep_wing_salvage_quota()
+
+
+func deep_wing_waiting_for_room() -> bool:
+	return keep_running and not ended and deep_wing_quotas_met() and annex_room_short() > 0
+
+
+func deep_wing_recruit_id(stage_number: int) -> int:
+	return annex_resident_id() + stage_number
+
+
+func begin_deep_wing() -> bool:
+	if not keep_running or ended or away_active() or not annex_done or deep_wing_active or deep_wing_stage >= deep_wing_stages():
+		return false
+	deep_wing_active = true
+	deep_wing_meals = 0
+	deep_wing_salvage = 0
+	_deep_wing_tick_left = DEEP_WING_TICK
+	_deep_wing_room_noted = 0
+	status_message = DEEP_WING_BEGUN_STATUS % [deep_wing_numeral(deep_wing_stage), deep_wing_salvage_quota(), deep_wing_meals_quota()]
+	status_message_left = 6.0
+	return true
+
+
+# Same accumulator and tolerance as _advance_annex: each tick one meal (above the Annex reserve, nobody
+# hungry) and one salvage (above the 24 floor, no unbuilt blueprint) move in, independently.
+func _advance_deep_wing(delta_seconds: float) -> void:
+	if not deep_wing_active or ended:
+		return
+	if deep_wing_quotas_met():
+		_reconcile_deep_wing()
+		return
+	_deep_wing_tick_left -= delta_seconds
+	while _deep_wing_tick_left <= 0.0001 and deep_wing_active:
+		_deep_wing_tick_left += DEEP_WING_TICK
+		if deep_wing_meals < deep_wing_meals_quota() and food_system.meals > annex_reserve and not _annex_crew_hungry():
+			food_system.meals -= 1
+			deep_wing_meals += 1
+		if deep_wing_salvage < deep_wing_salvage_quota() and food_system.salvage > DEEP_WING_SALVAGE_FLOOR and not _blueprints_unbuilt():
+			food_system.salvage -= 1
+			deep_wing_salvage += 1
+		_reconcile_deep_wing()
+
+
+# Payoff, all or nothing: with both quotas met it waits for four free floor cells, then the recruit
+# and the crew kit arrive together. Idempotent across LOAD: an existing recruit is never spawned twice.
+func _reconcile_deep_wing() -> void:
+	if not keep_running or ended or not deep_wing_quotas_met() or deep_wing_stage >= deep_wing_stages():
+		return
+	var stage_number := deep_wing_stage + 1
+	var recruit_id := deep_wing_recruit_id(stage_number)
+	var recruit_name: String = DEEP_WING_NAMES[deep_wing_stage]
+	var numeral := deep_wing_numeral(deep_wing_stage)
+	if get_resident_by_id(recruit_id) == null:
+		var short := annex_room_short()
+		if short > 0:
+			if short != _deep_wing_room_noted:
+				_deep_wing_room_noted = short
+				status_message = DEEP_WING_ROOM_STATUS % [numeral, annex_room_cells_text(short)]
+				status_message_left = 6.0
+			return
+		_spawn_crew_kit(recruit_id, recruit_name)
+		status_message = DEEP_WING_OPEN_STATUS % [numeral, recruit_name]
+		status_message_left = 10.0
+		if _away_running:
+			_away_report.recruits.append(recruit_name)
+	deep_wing_stage = stage_number
+	deep_wing_active = false
+	deep_wing_meals = 0
+	deep_wing_salvage = 0
+	_deep_wing_room_noted = 0
+
+
+func _snapshot_deep_wing_stage(snapshot: Dictionary) -> int:
+	var deep: Variant = snapshot.get(DEEP_WING_KEY)
+	if deep is Dictionary and _is_integer_in_range(deep.get("stage"), 0, DEEP_WING_MAX_STAGES):
+		return int(deep.stage)
+	return 0
+
+
+func _valid_deep_wing_snapshot(snapshot: Dictionary) -> bool:
+	var deep: Variant = snapshot[DEEP_WING_KEY]
+	var annex: Variant = snapshot.get(ANNEX_KEY)
+	if not snapshot.has(KEEP_RUNNING_KEY) or not annex is Dictionary or annex.get("done") != true:
+		return false
+	if not deep is Dictionary or deep.size() != 5:
+		return false
+	for key: String in ["version", "stage", "active", "meals", "salvage"]:
+		if not deep.has(key):
+			return false
+	if not _is_integer_in_range(deep.version, DEEP_WING_VERSION, DEEP_WING_VERSION):
+		return false
+	var stages := deep_wing_stages_for(_snapshot_sublevel(snapshot), _snapshot_perk(snapshot))
+	if not _is_integer_in_range(deep.stage, 0, mini(stages, DEEP_WING_MAX_STAGES)):
+		return false
+	if typeof(deep.active) != TYPE_BOOL:
+		return false
+	var stage := int(deep.stage)
+	if bool(deep.active):
+		if stage >= stages:
+			return false
+		return _is_integer_in_range(deep.meals, 0, int(DEEP_WING_MEALS[stage])) and _is_integer_in_range(deep.salvage, 0, int(DEEP_WING_SALVAGE[stage]))
+	return _is_integer_in_range(deep.meals, 0, 0) and _is_integer_in_range(deep.salvage, 0, 0)
+

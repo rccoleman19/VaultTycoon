@@ -61,6 +61,11 @@ run_godot_check reclaimer-followup --script res://tests/test_reclaimer_followup.
 run_godot_check annex --script res://tests/test_annex.gd
 run_godot_check annex-payoff --script res://tests/test_annex_payoff.gd
 run_godot_check annex-room --script res://tests/test_annex_room.gd
+run_godot_check deep-wing --script res://tests/test_deep_wing.gd
+run_godot_check deep-wing-save --script res://tests/test_deep_wing_save.gd
+run_godot_check deep-wing-away --script res://tests/test_deep_wing_away.gd
+run_godot_check deep-wing-ui --script res://tests/test_deep_wing_ui.gd
+run_godot_check deep-wing-crew --script res://tests/test_deep_wing_crew.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd

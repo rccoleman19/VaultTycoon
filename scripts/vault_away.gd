@@ -75,6 +75,7 @@ static func format_away(seconds: int) -> String:
 
 static func empty_report() -> Dictionary:
 	var claims: Array[Dictionary] = []
+	var recruits: Array[String] = []
 	return {
 		"away_seconds": 0,
 		"credited_ticks": 0,
@@ -88,6 +89,7 @@ static func empty_report() -> Dictionary:
 		"claimed_salvage": 0,
 		"feasts": 0,
 		"reclaimed_salvage": 0,
+		"recruits": recruits,
 		"lowest_mood": 0,
 		"lowest_name": "",
 		"all_steady": false,
@@ -106,6 +108,9 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	var reclaimed := int(report.get("reclaimed_salvage", 0))
 	if reclaimed > 0:
 		_append_line(lines, "Reclaimers earned %s salvage" % _signed(reclaimed))
+	var recruits: Array = report.get("recruits", [])
+	if not recruits.is_empty():
+		_append_line(lines, deep_wing_line(recruits))
 	var claims: Array = report.claims
 	if not claims.is_empty():
 		_append_line(lines, _claims_line(claims))
@@ -128,6 +133,13 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 	if bool(report.capped):
 		_append_line(lines, "The vault catches up for at most 3 h")
 	return lines
+
+
+static func deep_wing_line(recruits: Array) -> String:
+	var names: Array[String] = []
+	for recruit: Variant in recruits:
+		names.append(str(recruit))
+	return "Deep Wing opened · %s moved in" % ", ".join(names)
 
 
 static func _signed(value: int) -> String:
