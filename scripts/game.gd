@@ -285,13 +285,14 @@ const DEEP_WING_SALVAGE_FLOOR := 24
 const DEEP_WING_MEALS := [40, 50, 60]
 const DEEP_WING_SALVAGE := [240, 360, 540]
 const DEEP_WING_NAMES := ["Hale", "Ines", "Jory"]
-# Crew audit (deep-wing slice): the Work Priorities board shows six resident rows on a 1280x720
-# screen; a seventh row ends below the bottom edge. The crew ceiling is therefore 6, not 9.
-const DEEP_WING_MAX_CREW := 6
+# Crew audit (board-fit slice): the compact Work Priorities board shows ten rows and its whole summary
+# on a 1280x720 screen. 10, not 9: 03+VOLUNTEER starts at 6 plus Eko, so every wing gets three stages.
+const DEEP_WING_MAX_CREW := 10
 const DEEP_WING_MAX_STAGES := 3
 const DEEP_WING_NUMERALS := ["I", "II", "III"]
 const DEEP_WING_BEGUN_STATUS := "DEEP WING %s begun: it takes %d salvage and %d meals."
 const DEEP_WING_ROOM_STATUS := "DEEP WING %s READY: free %s for its bunk, Grow Tray, Nutrient Station and Charge Node."
+const DEEP_WING_AIR_STATUS := "DEEP WING %s READY: needs another powered Air Recycler for %s."
 const DEEP_WING_OPEN_STATUS := "DEEP WING %s OPEN: %s moves in. +Bunk, Grow Tray, Nutrient Station, Charge Node."
 var deep_wing_stage := 0
 var deep_wing_active := false
@@ -299,6 +300,7 @@ var deep_wing_meals := 0
 var deep_wing_salvage := 0
 var _deep_wing_tick_left := DEEP_WING_TICK
 var _deep_wing_room_noted := 0
+var _deep_wing_air_noted := false
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -3201,6 +3203,7 @@ func _reset_keep_running() -> void:
 	deep_wing_salvage = 0
 	_deep_wing_tick_left = DEEP_WING_TICK
 	_deep_wing_room_noted = 0
+	_deep_wing_air_noted = false
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -4018,6 +4021,30 @@ func deep_wing_waiting_for_room() -> bool:
 	return keep_running and not ended and deep_wing_quotas_met() and annex_room_short() > 0
 
 
+# Oxygen headroom: one more living resident against the Air Recyclers powered now (breach loss ignored).
+# A recruit that would bring the net to zero or below waits, so the vault can still recover from a dip.
+func deep_wing_air_short() -> bool:
+	var living := 1
+	for resident: VaultResident in residents:
+		if resident.alive:
+			living += 1
+	var powered := 0
+	for building: VaultBuilding in buildings:
+		if building.complete and building.powered and building.kind == VaultBuilding.Kind.AIR_RECYCLER:
+			powered += 1
+	var net := float(powered) * OxygenSystem.RECYCLER_OUTPUT_PER_SECOND - float(living) * OxygenSystem.CONSUMPTION_PER_RESIDENT_PER_SECOND
+	return net <= 0.0001
+
+
+# Quotas met, floor free, recruit not yet in: only the oxygen headroom holds the stage (the floor wait wins).
+func deep_wing_waiting_for_air() -> bool:
+	return (
+		keep_running and not ended and deep_wing_quotas_met() and deep_wing_stage < deep_wing_stages()
+		and annex_room_short() == 0 and get_resident_by_id(deep_wing_recruit_id(deep_wing_stage + 1)) == null
+		and deep_wing_air_short()
+	)
+
+
 func deep_wing_recruit_id(stage_number: int) -> int:
 	return annex_resident_id() + stage_number
 
@@ -4030,6 +4057,7 @@ func begin_deep_wing() -> bool:
 	deep_wing_salvage = 0
 	_deep_wing_tick_left = DEEP_WING_TICK
 	_deep_wing_room_noted = 0
+	_deep_wing_air_noted = false
 	status_message = DEEP_WING_BEGUN_STATUS % [deep_wing_numeral(deep_wing_stage), deep_wing_salvage_quota(), deep_wing_meals_quota()]
 	status_message_left = 6.0
 	return true
@@ -4072,6 +4100,12 @@ func _reconcile_deep_wing() -> void:
 				status_message = DEEP_WING_ROOM_STATUS % [numeral, annex_room_cells_text(short)]
 				status_message_left = 6.0
 			return
+		if deep_wing_air_short():
+			if not _deep_wing_air_noted:
+				_deep_wing_air_noted = true
+				status_message = DEEP_WING_AIR_STATUS % [numeral, recruit_name]
+				status_message_left = 6.0
+			return
 		_spawn_crew_kit(recruit_id, recruit_name)
 		status_message = DEEP_WING_OPEN_STATUS % [numeral, recruit_name]
 		status_message_left = 10.0
@@ -4082,6 +4116,7 @@ func _reconcile_deep_wing() -> void:
 	deep_wing_meals = 0
 	deep_wing_salvage = 0
 	_deep_wing_room_noted = 0
+	_deep_wing_air_noted = false
 
 
 func _snapshot_deep_wing_stage(snapshot: Dictionary) -> int:

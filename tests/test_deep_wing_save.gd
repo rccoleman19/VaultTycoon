@@ -105,7 +105,7 @@ func _test_after_stage() -> void:
 	var hale := loaded.get_resident_by_id(6)
 	_assert_true(hale != null and hale.resident_name == "Hale", "Hale keeps id 6")
 	_assert_equal(_deep(loaded), [1, false, 0, 0], "stage I done")
-	_assert_false(loaded.begin_deep_wing(), "no stage II on a plain wing after LOAD")
+	_assert_true(loaded.begin_deep_wing(), "stage II is available on a plain wing after LOAD")
 	_dispose(loaded)
 	_dispose(game)
 
@@ -181,9 +181,11 @@ func _test_malformed() -> void:
 		s[key]["scrap"] = 0)
 	_refused(active, "version 2", func(s: Dictionary) -> void: s[key]["version"] = 2)
 	_refused(active, "stage 4", func(s: Dictionary) -> void: s[key]["stage"] = 4)
-	_refused(done, "stage 2, above this wing's one stage", func(s: Dictionary) -> void: s[key]["stage"] = 2)
+	_refused(done, "stage 4, above this wing's three stages", func(s: Dictionary) -> void: s[key]["stage"] = 4)
 	_refused(done, "stage -1", func(s: Dictionary) -> void: s[key]["stage"] = -1)
-	_refused(done, "active with stage = stages", func(s: Dictionary) -> void: s[key]["active"] = true)
+	_refused(done, "active with stage = stages", func(s: Dictionary) -> void:
+		s[key]["stage"] = 3
+		s[key]["active"] = true)
 	_refused(active, "meals above the quota", func(s: Dictionary) -> void: s[key]["meals"] = 41)
 	_refused(active, "salvage above the quota", func(s: Dictionary) -> void: s[key]["salvage"] = 241)
 	_refused(active, "negative salvage", func(s: Dictionary) -> void: s[key]["salvage"] = -1)

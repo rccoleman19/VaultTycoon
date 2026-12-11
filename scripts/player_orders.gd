@@ -765,19 +765,20 @@ func _build_work_priorities_board() -> void:
 
 	work_priorities_panel = PanelContainer.new()
 	work_priorities_panel.name = "WorkPriorities"
+	# Board fit: centred both ways and as tall as its content (refit on every content change), so ten
+	# rows and the whole summary sit on a 1280x720 screen without scrolling.
 	work_priorities_panel.set_anchors_preset(Control.PRESET_CENTER)
-	work_priorities_panel.position = Vector2(-340, -235)
-	work_priorities_panel.size = Vector2(680, 470)
 	work_priorities_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	work_priorities_panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("72cdb8"), 3))
 	work_priorities_overlay.add_child(work_priorities_panel)
 	var margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 22)
+		margin.add_theme_constant_override(side, WORK_BOARD_MARGIN)
 	work_priorities_panel.add_child(margin)
 	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation", 10)
+	content.add_theme_constant_override("separation", 6)
 	margin.add_child(content)
+	content.minimum_size_changed.connect(_queue_fit_work_priorities_panel)
 
 	var title_row := HBoxContainer.new()
 	content.add_child(title_row)
@@ -806,7 +807,7 @@ func _build_work_priorities_board() -> void:
 	# Mirrors JobSystem._job_claims_before: rank, then _job_priority kind order, then distance.
 	explanation.text = "Like RimWorld: click to cycle 1 (do first) → 2 → 3 → 4 → OFF. Same rank goes by job, not column: build, food, rubble, then digs; nearest first. Everyone starts at 3 for all four — auto work runs without opening this board. Draft/force is optional override. Hatch urgency beats ranks; OFF still blocks. HAUL = salvage + food."
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	explanation.custom_minimum_size.y = 42
+	explanation.add_theme_font_size_override("font_size", 14)
 	content.add_child(explanation)
 
 	var matrix_panel := PanelContainer.new()
@@ -815,20 +816,65 @@ func _build_work_priorities_board() -> void:
 	content.add_child(matrix_panel)
 	var matrix_margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		matrix_margin.add_theme_constant_override(side, 10)
+		matrix_margin.add_theme_constant_override(side, 6)
 	matrix_panel.add_child(matrix_margin)
 	work_priorities_grid = GridContainer.new()
 	work_priorities_grid.name = "PriorityMatrix"
 	work_priorities_grid.columns = 5
-	work_priorities_grid.add_theme_constant_override("h_separation", 7)
-	work_priorities_grid.add_theme_constant_override("v_separation", 6)
+	work_priorities_grid.add_theme_constant_override("h_separation", 6)
+	work_priorities_grid.add_theme_constant_override("v_separation", WORK_BOARD_ROW_GAP)
 	matrix_margin.add_child(work_priorities_grid)
 
 	work_priorities_summary = Label.new()
+	work_priorities_summary.name = "WorkPrioritiesSummary"
 	work_priorities_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	work_priorities_summary.custom_minimum_size.y = 40
 	content.add_child(work_priorities_summary)
 	work_priorities_overlay.visible = false
+	_fit_work_priorities_panel()
+
+
+const WORK_BOARD_WIDTH := 900.0
+const WORK_BOARD_MARGIN := 14
+const WORK_BOARD_ROW_HEIGHT := 28.0
+const WORK_BOARD_ROW_GAP := 2
+const WORK_BOARD_NAME_WIDTH := 160.0
+const WORK_BOARD_SCREEN_PAD := 8.0
+var _work_board_fit_queued := false
+
+
+func _queue_fit_work_priorities_panel() -> void:
+	if _work_board_fit_queued:
+		return
+	_work_board_fit_queued = true
+	_fit_work_priorities_panel.call_deferred()
+
+
+# The away-card pattern: width fixed, height = the settled content minimum, centred; the top never
+# rises above 8 px from the screen edge.
+func _fit_work_priorities_panel() -> void:
+	_work_board_fit_queued = false
+	if work_priorities_panel == null:
+		return
+	var height := work_priorities_panel.get_combined_minimum_size().y
+	var half_screen := get_viewport().get_visible_rect().size.y * 0.5 if is_inside_tree() else 360.0
+	var top := maxf(-height * 0.5, WORK_BOARD_SCREEN_PAD - half_screen)
+	work_priorities_panel.offset_left = -WORK_BOARD_WIDTH * 0.5
+	work_priorities_panel.offset_right = WORK_BOARD_WIDTH * 0.5
+	work_priorities_panel.offset_top = top
+	work_priorities_panel.offset_bottom = top + height
+
+
+# Priority cells keep the theme look but with 2 px vertical content margins, so 28 px is the real height.
+func _compact_cell_style(button: Button) -> void:
+	for state: String in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+		var style := button.get_theme_stylebox(state)
+		if style == null:
+			continue
+		var compact := style.duplicate() as StyleBox
+		compact.content_margin_top = 2
+		compact.content_margin_bottom = 2
+		button.add_theme_stylebox_override(state, compact)
 
 
 func _rebuild_work_priority_rows() -> void:
@@ -836,30 +882,37 @@ func _rebuild_work_priority_rows() -> void:
 		child.free()
 	work_priority_buttons.clear()
 	var headers := ["RESIDENT", "DIG", "HAUL", "CRAFT", "COOK"]
-	var header_widths := [120.0, 110.0, 110.0, 110.0, 110.0]
+	var header_widths := [WORK_BOARD_NAME_WIDTH, 110.0, 110.0, 110.0, 110.0]
 	for index in headers.size():
 		var header := Label.new()
 		header.text = headers[index]
 		header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		header.custom_minimum_size = Vector2(header_widths[index], 24)
+		if index > 0:
+			header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		header.add_theme_color_override("font_color", Color("8faeb7"))
 		work_priorities_grid.add_child(header)
 	for resident: VaultResident in game.residents:
 		var resident_label := Label.new()
-		resident_label.text = "%s%s" % [resident.resident_name.to_upper(), "\nDRAFTED" if resident.drafted and resident.alive else ""]
+		resident_label.text = "%s%s" % [resident.resident_name.to_upper(), " · DRAFTED" if resident.drafted and resident.alive else ""]
 		resident_label.tooltip_text = (
 			"Resident %d · DRAFTED; priorities remain editable and apply after undraft." % resident.resident_id
 			if resident.drafted and resident.alive
 			else "Resident %d" % resident.resident_id
 		)
-		resident_label.custom_minimum_size = Vector2(120, 46)
+		resident_label.custom_minimum_size = Vector2(WORK_BOARD_NAME_WIDTH, WORK_BOARD_ROW_HEIGHT)
+		resident_label.clip_text = true
 		resident_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		resident_label.add_theme_color_override("font_color", Color("6f7d80") if not resident.alive else Color("e8f0ef"))
 		work_priorities_grid.add_child(resident_label)
 		for work_type: String in VaultResident.WORK_TYPES:
 			var button := Button.new()
 			button.name = "Priority_%d_%s" % [resident.resident_id, work_type.capitalize()]
-			button.custom_minimum_size = Vector2(110, 46)
+			button.custom_minimum_size = Vector2(110, WORK_BOARD_ROW_HEIGHT)
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.clip_text = true
+			button.add_theme_font_size_override("font_size", 14)
+			_compact_cell_style(button)
 			button.disabled = not resident.alive
 			button.pressed.connect(_on_work_priority_pressed.bind(resident.resident_id, work_type))
 			var key := _work_priority_key(resident.resident_id, work_type)
@@ -5287,6 +5340,7 @@ func show_work_priorities(visible: bool) -> void:
 	work_priorities_overlay.visible = visible
 	if visible:
 		_refresh_work_priorities_board()
+		_fit_work_priorities_panel()
 		_focus_first_work_priority_control()
 	elif was_visible:
 		get_viewport().gui_release_focus()
@@ -7049,6 +7103,8 @@ func keep_running_default_step() -> Dictionary:
 			"help": DEEP_WING_TEXT.room_help % VaultGame.annex_room_cells_text(deep_short),
 			"tool": "dig",
 		}
+	if game.deep_wing_waiting_for_air():
+		return {"text": DEEP_WING_TEXT.air_next, "help": DEEP_WING_TEXT.air_help, "tool": "air"}
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	if room_short > 0:
 		return {
@@ -7100,6 +7156,8 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 	# Spec (b): the calm fallback at the full return with all four Reclaimers built.
 	if count >= VaultBuilding.RECLAIMER_CAP and game.deep_wing_available():
 		return {"text": DEEP_WING_TEXT.next, "tool": "select"}
+	if game.annex_done and game.deep_wing_active:
+		return {"text": DEEP_WING_TEXT.funding_next, "tool": "select"}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
 
 
@@ -7141,6 +7199,10 @@ const DEEP_WING_TEXT := {
 	"begin_tooltip": "Fund a new bunk, Grow Tray, Nutrient Station, Charge Node and crew member. Needs 4 free floor cells. Funding keeps 24 salvage in stock and uses the Annex's meal reserve.",
 	"header": "DEEP WING %s · meals %d/%d · salvage %d/%d",
 	"room": "DEEP WING %s READY · free %s",
+	"air": "DEEP WING %s READY · add an Air Recycler",
+	"air_next": "Next: YOU place an Air Recycler · THEY open the Deep Wing",
+	"air_help": "One more resident would use all the air the powered Air Recyclers make. Place and power another Air Recycler.",
+	"funding_next": "Next: YOU keep the vault running · THEY fund the Deep Wing",
 	"complete": "DEEP WING COMPLETE · %d crew",
 	"next": "Next: YOU begin the Deep Wing · THEY fund it",
 	"room_next": "Next: YOU free %s · THEY open the Deep Wing",
@@ -7336,11 +7398,24 @@ func _build_annex_card(parent: Control) -> void:
 	row.add_child(annex_plus_button)
 	deep_wing_button = Button.new()
 	deep_wing_button.name = "DeepWingBegin"
-	deep_wing_button.flat = true
+	# A framed button (not flat card text), so the one Deep Wing action reads as clickable. 12 px with 6 px
+	# side padding keeps the longest label (stage III, ~257 px) whole inside the 284 px rail.
 	deep_wing_button.visible = false
 	deep_wing_button.clip_text = true
-	deep_wing_button.custom_minimum_size.y = 22
-	deep_wing_button.add_theme_font_size_override("font_size", 13)
+	deep_wing_button.custom_minimum_size.y = 32
+	deep_wing_button.add_theme_font_size_override("font_size", 12)
+	deep_wing_button.add_theme_color_override("font_color", Color("efc56b"))
+	var begin_frame := _panel_style(Color("2a2414"), Color("efc56b"), 2)
+	begin_frame.content_margin_left = 6
+	begin_frame.content_margin_right = 6
+	begin_frame.content_margin_top = 4
+	begin_frame.content_margin_bottom = 4
+	var begin_hover := begin_frame.duplicate() as StyleBoxFlat
+	begin_hover.bg_color = Color("3c331a")
+	deep_wing_button.add_theme_stylebox_override("normal", begin_frame)
+	deep_wing_button.add_theme_stylebox_override("hover", begin_hover)
+	deep_wing_button.add_theme_stylebox_override("pressed", begin_hover)
+	deep_wing_button.add_theme_stylebox_override("focus", begin_hover)
 	deep_wing_button.tooltip_text = DEEP_WING_TEXT.begin_tooltip
 	deep_wing_button.pressed.connect(func() -> void: game.begin_deep_wing())
 	annex_box.add_child(deep_wing_button)
@@ -7360,7 +7435,7 @@ func _refresh_annex() -> void:
 	var open := game.annex_done
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	# Assigned once per refresh: hiding a control, even for a moment, drops its focus and any press.
-	var deep_wing_funding := open and room_short == 0 and game.deep_wing_stages() > 0 and game.deep_wing_active and not game.deep_wing_waiting_for_room()
+	var deep_wing_funding := open and room_short == 0 and game.deep_wing_stages() > 0 and game.deep_wing_active and not game.deep_wing_waiting_for_room() and not game.deep_wing_waiting_for_air()
 	annex_minus_button.get_parent().visible = (not open and room_short == 0) or deep_wing_funding
 	var deep_wing_shown := open and room_short == 0 and _refresh_deep_wing()
 	deep_wing_button.visible = deep_wing_shown and game.deep_wing_available()
@@ -7389,6 +7464,10 @@ func _refresh_deep_wing() -> bool:
 	var numeral := VaultGame.deep_wing_numeral(game.deep_wing_stage)
 	if game.deep_wing_waiting_for_room():
 		annex_header.text = DEEP_WING_TEXT.room % [numeral, VaultGame.annex_room_cells_text(game.annex_room_short())]
+		annex_bar.value = 1.0
+		return true
+	if game.deep_wing_waiting_for_air():
+		annex_header.text = DEEP_WING_TEXT.air % numeral
 		annex_bar.value = 1.0
 		return true
 	if game.deep_wing_active:

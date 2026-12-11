@@ -37,3 +37,40 @@ func _count_kind(game: VaultGame, kind: int) -> int:
 		if building.kind == kind:
 			count += 1
 	return count
+
+
+# A genuine seeded wing on `level` with `perk` (records unlock 03 and VOLUNTEER), won at Day 7, kept
+# running, and its Annex opened through the real payoff. Its records file goes when the game does.
+var _wing_serial := 0
+
+
+func _wing_open(level: int, perk: String) -> VaultGame:
+	_wing_serial += 1
+	var records := "user://test_wing_records_%d_%d.json" % [OS.get_process_id(), _wing_serial]
+	var store := WingRecords.new()
+	store.path = records
+	store.record(0x0777, true, 2, 7, 3)
+	var game := _spawn_game()
+	game.tree_exiting.connect(func() -> void:
+		for suffix: String in ["", ".tmp", ".bak"]:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(records + suffix)), CONNECT_ONE_SHOT)
+	game.records_path = records
+	game.equipped_perk = perk
+	game.new_game(false, 4242, level)
+	game.begin_shift()
+	game.day_cycle.deserialize({"elapsed_seconds": 100.0, "current_day": 2, "completed": false})
+	game.breach_system.advance(0.0, 100.0)
+	game.breach_system.patch_delivered = BreachSystem.PATCH_COST
+	game.breach_system.apply_patch_work(100.0)
+	game.job_system.rebuild_from_state()
+	game.day_cycle.deserialize({"elapsed_seconds": 279.5, "current_day": 7, "completed": false})
+	game.oxygen_system.oxygen = 100.0
+	_calm(game)
+	game.step_simulation(1.0)
+	_assert_true(game.ended and game.outcome == "win", "fixture: the %02d %s wing is won" % [level, perk])
+	_assert_true(game.start_keep_running(), "fixture: keep running starts")
+	game.user_paused = true
+	game.reclaim_active = true
+	_calm(game)
+	_assert_equal([game.sublevel, game.wing_perk], [level, perk], "fixture: the wing runs on %02d %s" % [level, perk])
+	return _annex_open(game)

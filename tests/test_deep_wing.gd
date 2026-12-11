@@ -1,7 +1,7 @@
 extends "res://tests/deep_wing_base.gd"
 
 # Deep Wing core: the begin gate, funding exactness over 0.1 s steps, the stage quotas, the all-or-nothing
-# payoff and its recruit, the crew cap (one stage on a plain wing, none on 03 or VOLUNTEER), and the Annex
+# payoff and its recruit, the crew cap (three stages on every wing, no fourth), and the Annex
 # payoff unchanged through the extracted crew-kit helper.
 
 const FIXTURES := VaultGame.ANNEX_FIXTURES
@@ -17,7 +17,7 @@ func _run() -> void:
 	_run_case("stage quotas are 40/240, 50/360, 60/540 and stage I completes at exactly 40/240", _test_quotas)
 	_run_case("payoff waits on three free cells and opens on the tick a fourth frees", _test_payoff_room)
 	_run_case("the recruit: id 6, Hale, starting needs, four fixtures, power and air refreshed", _test_recruit)
-	_run_case("a plain wing has one stage and no second; 03 and VOLUNTEER have none", _test_stage_cap)
+	_run_case("every wing has three stages and no fourth", _test_stage_cap)
 	_run_case("the keep-running tick funds the Deep Wing right after the Annex", _test_real_tick)
 	_run_case("the Annex payoff still grants exactly what it did", _test_annex_regression)
 	_finish_suite("DEEP WING")
@@ -236,30 +236,25 @@ func _test_recruit() -> void:
 
 func _test_stage_cap() -> void:
 	var game := _annex_open()
-	_assert_equal(game.deep_wing_stages(), 1, "a plain wing (start 4) has one stage under the six-crew cap")
+	_assert_equal(game.deep_wing_stages(), 3, "a plain wing (start 4) has three stages under the ten-crew cap")
 	game.food_system.meals = 200
 	game.food_system.salvage = 500
-	_assert_true(game.begin_deep_wing(), "stage I begins")
-	game.deep_wing_meals = 39
-	game.deep_wing_salvage = 239
-	game._advance_deep_wing(2.0)
-	_assert_equal([game.deep_wing_stage, game.residents.size()], [1, 6], "one recruit: six residents")
-	_assert_false(game.begin_deep_wing(), "no second stage")
+	for stage in 3:
+		_assert_true(game.begin_deep_wing(), "stage %d begins" % (stage + 1))
+		game.deep_wing_meals = game.deep_wing_meals_quota() - 1
+		game.deep_wing_salvage = game.deep_wing_salvage_quota() - 1
+		game._advance_deep_wing(2.0)
+		_assert_equal([game.deep_wing_stage, game.residents.size()], [stage + 1, 6 + stage], "stage %d: one recruit" % (stage + 1))
+	_assert_false(game.begin_deep_wing(), "no fourth stage")
 	game.deep_wing_active = true
-	game.deep_wing_meals = 50
-	game.deep_wing_salvage = 360
+	game.deep_wing_meals = 60
+	game.deep_wing_salvage = 540
 	game._advance_deep_wing(2.0)
-	_assert_true(game.get_resident_by_id(7) == null, "even a forced stage II state never grows past the cap")
+	_assert_true(game.get_resident_by_id(9) == null, "even a forced stage IV state never grows past the cap")
 	_dispose(game)
 	for wing: Array in [[3, ""], [7, VaultGame.PERK_VOLUNTEER], [3, VaultGame.PERK_VOLUNTEER]]:
-		_assert_equal(VaultGame.deep_wing_stages_for(wing[0], wing[1]), 0, "%02d %s: no stage" % [wing[0], wing[1]])
-	_assert_equal(VaultGame.deep_wing_stages_for(7, ""), 1, "07 plain: one stage")
-	var o3 := _annex_open()
-	o3.sublevel = 3
-	o3.food_system.meals = 200
-	o3.food_system.salvage = 500
-	_refuses(o3, "03 (start 5)")
-	_dispose(o3)
+		_assert_equal(VaultGame.deep_wing_stages_for(wing[0], wing[1]), 3, "%02d %s: three stages" % [wing[0], wing[1]])
+	_assert_equal(VaultGame.deep_wing_stages_for(7, ""), 3, "07 plain: three stages")
 
 
 func _test_real_tick() -> void:

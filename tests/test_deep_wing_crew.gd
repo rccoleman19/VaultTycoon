@@ -1,9 +1,8 @@
 extends "res://tests/deep_wing_base.gd"
 
-# Deep Wing crew audit at 1280x720. The roster holds nine rows, but the Work Priorities board shows only
-# six resident rows on screen, so DEEP_WING_MAX_CREW is 6: a full audit at 6 (roster, board, picking,
-# proxies, feast, STEADY CREW, oxygen, power, traits), the roster still at 9, and a guard that a seventh
-# board row really ends off screen (the reason for the cap).
+# Deep Wing crew audit at 1280x720: a full audit at 6 (roster, board, picking, proxies, feast, STEADY
+# CREW, oxygen, power, traits), the roster at 9, and the board-fit guard that ten rows (all drafted) and
+# the whole summary sit on screen, the reason DEEP_WING_MAX_CREW is 10. The audit at 10 is test_board_fit.
 
 const AUDIT_NAMES := ["Hale", "Ines", "Jory", "Kade"]
 const MIN_SCROLL_HEIGHT := 150.0
@@ -15,12 +14,20 @@ func _run() -> void:
 	await _run_frame_case("6 residents: the Work Priorities board shows every row on screen", _test_board.bind(6))
 	await _run_frame_case("6 residents: picking, proxies, feast, STEADY CREW, oxygen, power, traits", _test_systems.bind(6))
 	await _run_frame_case("9 residents: the roster alone would still fit", _test_roster.bind(9))
-	await _run_frame_case("cap guard: a seventh board row ends below a 1280x720 screen", _test_board_cap_guard)
-	await _run_frame_case("cap guard: no wing's Deep Wing grows the crew past six", _test_stage_cap)
+	await _run_frame_case("cap guard: all ten board rows and the whole summary sit on a 1280x720 screen", _test_board_cap_guard)
+	await _run_frame_case("cap guard: every wing gets three stages and no crew passes ten", _test_stage_cap)
 	_finish_suite("DEEP WING CREW")
 
 
 func _crew(crew: int) -> VaultGame:
+	if crew == VaultGame.DEEP_WING_MAX_CREW:
+		# Ten only exists on a genuine 03+VOLUNTEER wing: six starters, Eko, then Hale, Ines and Jory.
+		var full := _wing_open(3, VaultGame.PERK_VOLUNTEER)
+		for stage in VaultGame.DEEP_WING_MAX_STAGES:
+			_add_recruit(full, full.deep_wing_recruit_id(stage + 1), VaultGame.DEEP_WING_NAMES[stage])
+		_regrid(full)
+		_assert_equal(full.residents.size(), crew, "fixture: %d residents" % crew)
+		return full
 	var game := _annex_open()
 	var next_id := game.annex_resident_id() + 1
 	var index := 0
@@ -79,13 +86,11 @@ func _test_board(crew: int) -> void:
 	var grid_rect := grid.get_global_rect()
 	print("AUDIT crew=%d summary %s" % [crew, str(summary_rect)])
 	_assert_true(viewport.encloses(grid_rect), "the whole grid is on screen (%s)" % str(grid_rect))
-	# Known limit, reported: at six the summary's lead line shows (its last 3 px of descender run past
-	# 720, as the third line already does at five before this slice); COVERAGE and the eligibility
-	# line run below the screen.
-	var line_height := float(orders.work_priorities_summary.get_line_height())
-	var visible_lines := floori((viewport.end.y - summary_rect.position.y) / line_height)
-	print("AUDIT crew=%d summary full lines on screen %d of %d (line %.0f px)" % [crew, visible_lines, orders.work_priorities_summary.get_line_count(), line_height])
-	_assert_true(summary_rect.position.y + line_height <= viewport.end.y + 4.0, "the summary's lead line is on screen to within its descender (%s)" % str(summary_rect))
+	# Board fit: the whole summary (every line) is inside the panel and the screen, nothing clipped.
+	var summary := orders.work_priorities_summary
+	print("AUDIT crew=%d summary lines %d visible %d" % [crew, summary.get_line_count(), summary.get_visible_line_count()])
+	_assert_true(viewport.encloses(summary_rect) and panel_rect.encloses(summary_rect), "the whole summary is on screen and inside the board (%s)" % str(summary_rect))
+	_assert_equal(summary.get_visible_line_count(), summary.get_line_count(), "every summary line shows")
 	_assert_true(grid_rect.end.y <= summary_rect.position.y + 0.5, "the grid ends above the summary (%.0f vs %.0f)" % [grid_rect.end.y, summary_rect.position.y])
 	_assert_true(summary_rect.end.y <= panel_rect.end.y + 0.5, "the summary stays inside the board")
 	for resident: VaultResident in game.residents:
@@ -140,26 +145,36 @@ func _test_systems(crew: int) -> void:
 
 
 func _test_board_cap_guard() -> void:
-	var game := _crew(7)
+	var game := _crew(VaultGame.DEEP_WING_MAX_CREW)
+	for resident: VaultResident in game.residents:
+		resident.drafted = true
 	var orders := game.player_orders
 	orders.show_work_priorities(true)
 	await _layout()
 	var viewport := root.get_viewport().get_visible_rect()
-	var sixth := orders.get_work_priority_button(game.residents[5].resident_id, VaultResident.WORK_TYPES[0])
-	var seventh := orders.get_work_priority_button(game.residents[6].resident_id, VaultResident.WORK_TYPES[0])
-	print("AUDIT crew=7 row6 %s row7 %s viewport %s" % [str(sixth.get_global_rect()), str(seventh.get_global_rect()), str(viewport)])
-	_assert_true(viewport.encloses(sixth.get_global_rect()), "the sixth row is on screen")
-	_assert_false(viewport.encloses(seventh.get_global_rect()), "a seventh row is not fully on screen, so the cap stays at 6")
+	var panel_rect := orders.work_priorities_panel.get_global_rect()
+	var summary_rect := orders.work_priorities_summary.get_global_rect()
+	var last := orders.get_work_priority_button(game.residents[-1].resident_id, VaultResident.WORK_TYPES[-1])
+	print("AUDIT crew=10 all drafted panel %s row10 %s summary %s lines %d" % [str(panel_rect), str(last.get_global_rect()), str(summary_rect), orders.work_priorities_summary.get_line_count()])
+	_assert_true(viewport.encloses(panel_rect), "the board fits the screen with ten residents, all drafted")
+	for resident: VaultResident in game.residents:
+		for work_type: String in VaultResident.WORK_TYPES:
+			var button := orders.get_work_priority_button(resident.resident_id, work_type)
+			_assert_true(button != null and viewport.encloses(button.get_global_rect()), "%s %s: the button is on screen" % [resident.resident_name, work_type])
+	_assert_true("NO ELIGIBLE CREW" in orders.work_priorities_summary.text, "all drafted: the NO ELIGIBLE CREW line is there")
+	_assert_true(viewport.encloses(summary_rect) and panel_rect.encloses(summary_rect), "the whole four-line summary is on screen and inside the board")
+	_assert_equal(orders.work_priorities_summary.get_visible_line_count(), orders.work_priorities_summary.get_line_count(), "no summary line is clipped")
 	orders.show_work_priorities(false)
 	_dispose(game)
 
 
 func _test_stage_cap() -> void:
-	_assert_equal(VaultGame.DEEP_WING_MAX_CREW, 6, "the audited crew ceiling")
+	_assert_equal(VaultGame.DEEP_WING_MAX_CREW, 10, "the audited crew ceiling")
 	for perk: String in ["", VaultGame.PERK_VOLUNTEER]:
 		for level: int in [1, 3, 7]:
 			var start := VaultGame.starting_crew_size(level, perk)
 			var stages := VaultGame.deep_wing_stages_for(level, perk)
-			_assert_equal(stages, clampi(6 - (start + 1), 0, 3), "level %d %s: stages follow the formula" % [level, perk])
-			_assert_true(start + 1 + stages <= maxi(6, start + 1), "level %d %s: the Deep Wing never takes the crew past six" % [level, perk])
+			_assert_equal(stages, clampi(10 - (start + 1), 0, 3), "level %d %s: stages follow the formula" % [level, perk])
+			_assert_equal(stages, 3, "level %d %s: three stages" % [level, perk])
+			_assert_true(start + 1 + stages <= 10, "level %d %s: the Deep Wing never takes the crew past ten" % [level, perk])
 
