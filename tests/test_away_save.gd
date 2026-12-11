@@ -400,7 +400,7 @@ func _test_quit() -> void:
 
 
 func _test_valid_stamps() -> void:
-	_assert_equal(SaveLoad.SAVE_VERSION, 2, "SAVE_VERSION is two")
+	_assert_equal(SaveLoad.SAVE_VERSION, 3, "SAVE_VERSION is three")
 	for value: Variant in [0, T0, AWAY.MAX_UNIX, float(T0)]:
 		var snapshot := _source.duplicate(true)
 		snapshot.away = {"version": 1.0, "saved_at": value}

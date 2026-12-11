@@ -402,7 +402,7 @@ func _test_command_state_and_hud() -> void:
 
 
 func _test_manual_order_save_compatibility() -> void:
-	_assert_equal(SaveLoad.SAVE_VERSION, 2, "manual orders remain an extension of save schema two")
+	_assert_equal(SaveLoad.SAVE_VERSION, 3, "manual orders remain an extension of save schema three")
 	var source := _manual_game()
 	var mover: VaultResident = source.residents[0]
 	var worker: VaultResident = source.residents[1]

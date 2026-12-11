@@ -1,6 +1,6 @@
 extends "res://tests/fabricator_base.gd"
 
-# SAVE GATE (slice 7): v2 file names with wrapper version 2, v1 read anywhere, a read-only legacy
+# SAVE GATE (slice 7): v2 file names with wrapper version 3 (slice 8; same v2 names), v1 read anywhere, a read-only legacy
 # fallback for the default slot only, newer saves refused from the header (primary or backup) and
 # never written over by any writer, and refusals surfaced in the existing labels.
 
@@ -31,8 +31,8 @@ func _run() -> void:
 	var source := _pre_win()
 	_snap = _round(source.create_snapshot())
 	_dispose(source)
-	_run_case("paths isolate old builds: v2 names, version 2, no legacy file", _test_paths)
-	_run_case("versions at any path: 1 and 2 load, malformed refused, 3+ newer", _test_versions)
+	_run_case("paths isolate old builds: v2 names, version 3, no legacy file", _test_paths)
+	_run_case("versions at any path: 1, 2 and 3 load, malformed refused, 4+ newer", _test_versions)
 	_run_case("legacy migration is read-only", _test_legacy_migration)
 	_run_case("a v2 primary or backup blocks the legacy fallback", _test_v2_blocks_legacy)
 	_run_case("custom paths and the checkpoint never read legacy", _test_custom_no_fallback)
@@ -40,7 +40,7 @@ func _run() -> void:
 	_run_case("a newer backup refuses loads and writes", _test_future_backup)
 	_run_case("the write guard covers every writer, statelessly", _test_guard_all_writers)
 	_run_case("the header decides before the payload", _test_header_first)
-	_run_case("an endgame vault round trips through v2 and migrates from v1", _test_endgame_roundtrip)
+	_run_case("an endgame vault round trips through the current version and migrates from v1", _test_endgame_roundtrip)
 	await _run_frame_case("launch and LOAD: legacy, v2 and newer slots", _test_launch_matrix)
 	_run_case("Retry: newer checkpoint, legacy checkpoint, v2 checkpoint", _test_retry_matrix)
 	_run_case("refusal feedback: day start and outcome sentence", _test_refusal_feedback)
@@ -110,7 +110,7 @@ func _wing_json(game: VaultGame) -> String:
 
 func _test_paths() -> void:
 	_clear()
-	_assert_equal(SaveLoad.SAVE_VERSION, 2, "SAVE_VERSION is 2")
+	_assert_equal(SaveLoad.SAVE_VERSION, 3, "SAVE_VERSION is 3")
 	_assert_equal(SaveLoad.DEFAULT_PATH, "user://vault_wing_save_v2.json", "default slot has the v2 name")
 	_assert_equal(SaveLoad.CHECKPOINT_PATH, "user://vault_wing_checkpoint_v2.json", "checkpoint has the v2 name")
 	_assert_equal(SaveLoad.LEGACY_PATH, "user://vault_wing_save.json", "legacy slot keeps the old name")
@@ -118,14 +118,14 @@ func _test_paths() -> void:
 	var game := _default_game()
 	_assert_true(game.save_game(false), "save_game writes")
 	_assert_true(game._save_day_checkpoint(), "day checkpoint writes")
-	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), 2.0, "save wrapper is version 2")
-	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), 2.0, "checkpoint wrapper is version 2")
+	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), float(SaveLoad.SAVE_VERSION), "save wrapper is the current version")
+	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), float(SaveLoad.SAVE_VERSION), "checkpoint wrapper is the current version")
 	_clear()
 	game._on_day_started(2)
-	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), 2.0, "day-start autosave lands on v2")
-	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), 2.0, "day-start checkpoint lands on v2")
+	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), float(SaveLoad.SAVE_VERSION), "day-start autosave lands on v2")
+	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), float(SaveLoad.SAVE_VERSION), "day-start checkpoint lands on v2")
 	_assert_true(_sl.save_snapshot(_snap).ok, "direct default save writes")
-	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), 2.0, "direct default save is version 2")
+	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), float(SaveLoad.SAVE_VERSION), "direct default save is the current version")
 	for path: String in [SaveLoad.LEGACY_PATH, SaveLoad.LEGACY_CHECKPOINT_PATH]:
 		for suffix: String in ["", ".tmp", ".bak"]:
 			_assert_false(FileAccess.file_exists(path + suffix), "no %s%s created" % [path, suffix])
@@ -137,7 +137,7 @@ func _test_versions() -> void:
 	_clear()
 	var expected := JSON.stringify(_snap)
 	for path: String in [CUSTOM, SaveLoad.DEFAULT_PATH, SaveLoad.LEGACY_PATH, SaveLoad.CHECKPOINT_PATH]:
-		for version: Variant in [1, 2, 1.0, 2.0]:
+		for version: Variant in [1, 2, 3, 1.0, 2.0, 3.0]:
 			_clear()
 			_write(path, _wrap(version))
 			var result := _sl.load_snapshot(path)
@@ -154,7 +154,7 @@ func _test_versions() -> void:
 		_clear()
 		_write(path, JSON.stringify({"game": _snap}))
 		_assert_equal(_sl.load_snapshot(path).get("message"), UNSUPPORTED, "%s missing version: unsupported" % path)
-		for version: Variant in [3, 3.0, 4, 1000000, 1e300]:
+		for version: Variant in [SaveLoad.SAVE_VERSION + 1, SaveLoad.SAVE_VERSION + 1.0, SaveLoad.SAVE_VERSION + 2, 1000000, 1e300]:
 			_clear()
 			_write(path, _wrap(version))
 			_assert_newer(_sl.load_snapshot(path), "%s version %s" % [path, JSON.stringify(version)])
@@ -199,10 +199,10 @@ func _test_legacy_migration() -> void:
 	_assert_variants_equal(before, _md5s(legacy_files), "legacy bytes unchanged after a failed save")
 	_assert_false(FileAccess.file_exists(SaveLoad.DEFAULT_PATH), "failed save: no v2 file")
 	_assert_true(game.save_game(false), "first save after migrating writes")
-	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), 2.0, "first save creates the v2 file")
+	_assert_equal(_version_on_disk(SaveLoad.DEFAULT_PATH), float(SaveLoad.SAVE_VERSION), "first save creates the v2 file")
 	_assert_variants_equal(before, _md5s(legacy_files), "legacy bytes unchanged after a save")
 	_assert_true(game._save_day_checkpoint(), "day checkpoint writes")
-	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), 2.0, "day checkpoint is v2")
+	_assert_equal(_version_on_disk(SaveLoad.CHECKPOINT_PATH), float(SaveLoad.SAVE_VERSION), "day checkpoint is v2")
 	game._on_day_started(3)
 	_assert_variants_equal(before, _md5s(legacy_files), "legacy bytes unchanged after a day checkpoint and autosave")
 	for path: String in [SaveLoad.LEGACY_PATH, SaveLoad.LEGACY_CHECKPOINT_PATH]:
@@ -222,8 +222,8 @@ func _test_v2_blocks_legacy() -> void:
 	var states := [
 		["corrupt v2 primary", "{broken", ""],
 		["corrupt v2 backup only", "", "{broken"],
-		["newer v2 primary", _wrap(3), ""],
-		["newer v2 backup only", "", _wrap(3)],
+		["newer v2 primary", _wrap(SaveLoad.SAVE_VERSION + 1), ""],
+		["newer v2 backup only", "", _wrap(SaveLoad.SAVE_VERSION + 1)],
 		["unsupported v2 primary", _wrap(0), ""],
 		["valid v2 primary", _wrap(2), ""],
 		["valid v2 backup only", "", _wrap(2)],
@@ -264,7 +264,7 @@ func _test_future_primary() -> void:
 	for path: String in [CUSTOM, SaveLoad.DEFAULT_PATH]:
 		_clear()
 		_write(SaveLoad.LEGACY_PATH, _wrap(1))
-		_write(path, _wrap(3))
+		_write(path, _wrap(SaveLoad.SAVE_VERSION + 1))
 		_write(path + ".bak", _wrap(2))
 		var sums := _md5s([path, path + ".bak", SaveLoad.LEGACY_PATH])
 		_assert_newer(_sl.load_snapshot(path), "%s newer primary with a good backup" % path)
@@ -289,7 +289,7 @@ func _test_future_backup() -> void:
 		var label := "newer backup with primary %s" % ("missing" if primary == "" else primary.left(12))
 		if primary != "":
 			_write(CUSTOM, primary)
-		_write(CUSTOM + ".bak", _wrap(3))
+		_write(CUSTOM + ".bak", _wrap(SaveLoad.SAVE_VERSION + 1))
 		var sums := _md5s([CUSTOM, CUSTOM + ".bak"])
 		_assert_newer(_sl.load_snapshot(CUSTOM), label)
 		_assert_newer(_sl.save_snapshot(_snap, CUSTOM), label + " write")
@@ -309,7 +309,7 @@ func _test_guard_all_writers() -> void:
 	_assert_true(game._save_day_checkpoint(), "a first checkpoint works")
 	for target: Array in [["primary", ""], ["backup", ".bak"]]:
 		# save_game, with and without its message
-		_write(save + target[1], _wrap(3))
+		_write(save + target[1], _wrap(SaveLoad.SAVE_VERSION + 1))
 		var files := [save, save + ".bak", checkpoint, checkpoint + ".bak"]
 		var sums := _md5s(files)
 		_assert_false(game.save_game(false), "save_game refused (newer %s)" % target[0])
@@ -324,7 +324,7 @@ func _test_guard_all_writers() -> void:
 		_assert_true(game.save_game(false), "save works again once the newer %s is gone" % target[0])
 		_assert_false(game.save_refused_newer, "a good save clears the refusal mark")
 		# the day checkpoint
-		_write(checkpoint + target[1], _wrap(3))
+		_write(checkpoint + target[1], _wrap(SaveLoad.SAVE_VERSION + 1))
 		sums = _md5s(files)
 		_assert_false(game._save_day_checkpoint(), "checkpoint refused (newer %s)" % target[0])
 		_assert_true(game.save_refused_newer, "checkpoint marks the refusal (newer %s)" % target[0])
@@ -337,28 +337,28 @@ func _test_guard_all_writers() -> void:
 		_assert_true(game._save_day_checkpoint(), "checkpoint works again once the newer %s is gone" % target[0])
 	# Refusal is never cached: refuse, clear, write, refuse again.
 	for round in 2:
-		_write(CUSTOM_B, _wrap(3))
+		_write(CUSTOM_B, _wrap(SaveLoad.SAVE_VERSION + 1))
 		_assert_newer(_sl.save_snapshot(_snap, CUSTOM_B), "round %d refused" % round)
 		_remove_test_save(CUSTOM_B)
 		_assert_true(bool(_sl.save_snapshot(_snap, CUSTOM_B).ok), "round %d writes once clear" % round)
-		_assert_equal(_version_on_disk(CUSTOM_B), 2.0, "round %d wrote version 2" % round)
+		_assert_equal(_version_on_disk(CUSTOM_B), float(SaveLoad.SAVE_VERSION), "round %d wrote the current version" % round)
 	_dispose(game)
 	_clear()
 
 
 func _test_header_first() -> void:
 	for text: String in [
-		JSON.stringify({"version": 3, "game": "garbage"}),
-		JSON.stringify({"version": 3}),
-		JSON.stringify({"version": 3, "game": {}, "float64": "garbage"}),
-		JSON.stringify({"version": 3, "game": _snap, "float64": [[["nope"], "zz"]]}),
+		JSON.stringify({"version": SaveLoad.SAVE_VERSION + 1, "game": "garbage"}),
+		JSON.stringify({"version": SaveLoad.SAVE_VERSION + 1}),
+		JSON.stringify({"version": SaveLoad.SAVE_VERSION + 1, "game": {}, "float64": "garbage"}),
+		JSON.stringify({"version": SaveLoad.SAVE_VERSION + 1, "game": _snap, "float64": [[["nope"], "zz"]]}),
 	]:
 		_clear()
 		_write(CUSTOM, text)
-		_assert_newer(_sl.load_snapshot(CUSTOM), "garbage v3 " + text.left(40))
+		_assert_newer(_sl.load_snapshot(CUSTOM), "garbage newer " + text.left(40))
 		var sums := _md5s([CUSTOM])
-		_assert_newer(_sl.save_snapshot(_snap, CUSTOM), "garbage v3 blocks writes " + text.left(40))
-		_assert_variants_equal(sums, _md5s([CUSTOM]), "garbage v3 untouched")
+		_assert_newer(_sl.save_snapshot(_snap, CUSTOM), "garbage newer blocks writes " + text.left(40))
+		_assert_variants_equal(sums, _md5s([CUSTOM]), "garbage newer untouched")
 	_clear()
 	_write(CUSTOM, JSON.stringify({"version": 2, "game": "garbage"}))
 	_assert_equal(_sl.load_snapshot(CUSTOM).get("message"), UNSUPPORTED, "garbage v2 stays unsupported")
@@ -397,7 +397,7 @@ func _test_endgame_roundtrip() -> void:
 	_assert_true(snapshot.has("prime_works") and snapshot.has("fabricator"), "fixture writes prime_works and fabricator")
 	_assert_true(bool(_sl.save_snapshot(snapshot, CUSTOM).ok), "endgame saves")
 	var text := FileAccess.get_file_as_string(CUSTOM)
-	_assert_equal(_version_on_disk(CUSTOM), 2.0, "endgame save is v2")
+	_assert_equal(_version_on_disk(CUSTOM), float(SaveLoad.SAVE_VERSION), "endgame save is the current version")
 	_assert_true(text.contains("\"float64\""), "fixture needs float64 entries")
 	var result := _sl.load_snapshot(CUSTOM)
 	_assert_true(bool(result.ok), "endgame loads")
@@ -407,8 +407,8 @@ func _test_endgame_roundtrip() -> void:
 	_assert_variants_equal(_round(snapshot), _round(loaded.create_snapshot()), "endgame snapshot equal")
 	_dispose(loaded)
 	# The same snapshot as a pre-gate v1 file at the legacy name migrates equal.
-	_assert_true(text.contains("\"version\":2"), "wrapper text carries version 2")
-	_write(SaveLoad.LEGACY_PATH, text.replace("\"version\":2", "\"version\":1"))
+	_assert_true(text.contains("\"version\":%d" % SaveLoad.SAVE_VERSION), "wrapper text carries the current version")
+	_write(SaveLoad.LEGACY_PATH, text.replace("\"version\":%d" % SaveLoad.SAVE_VERSION, "\"version\":1"))
 	result = _sl.load_snapshot(SaveLoad.DEFAULT_PATH)
 	_assert_true(bool(result.ok) and bool(result.get("legacy", false)), "v1 endgame migrates")
 	loaded = _spawn_game()
@@ -453,7 +453,7 @@ func _test_launch_matrix() -> void:
 	_assert_equal(game.status_message, "Wing loaded.", "v2 LOAD message")
 	_dispose(game)
 	# Newer primary (even with a good backup and a legacy file), then newer backup only.
-	for state: Array in [["newer primary", "", _wrap(3), _wrap(2)], ["newer backup", "", _wrap(2), _wrap(3)]]:
+	for state: Array in [["newer primary", "", _wrap(SaveLoad.SAVE_VERSION + 1), _wrap(2)], ["newer backup", "", _wrap(2), _wrap(SaveLoad.SAVE_VERSION + 1)]]:
 		_clear()
 		_write(SaveLoad.LEGACY_PATH, source_text)
 		_write(SaveLoad.DEFAULT_PATH, state[2])
@@ -490,7 +490,7 @@ func _test_retry_matrix() -> void:
 		_remove_test_save(checkpoint)
 		if suffix == ".bak":
 			_assert_true(game._save_day_checkpoint(), "a current checkpoint beside the newer backup")
-		_write(checkpoint + suffix, _wrap(3))
+		_write(checkpoint + suffix, _wrap(SaveLoad.SAVE_VERSION + 1))
 		var status := game.day_checkpoint_retry_status()
 		_assert_false(bool(status.ok), "newer checkpoint%s: no Retry" % suffix)
 		_assert_equal(status.get("reason"), "Checkpoint is from a newer Vault Tycoon", "newer checkpoint%s: reason" % suffix)
@@ -530,9 +530,9 @@ func _test_refusal_feedback() -> void:
 		game.begin_shift()
 		game.user_paused = true
 		if state[1] == "save":
-			_write(game.save_path, _wrap(3))
+			_write(game.save_path, _wrap(SaveLoad.SAVE_VERSION + 1))
 		elif state[1] == "checkpoint":
-			_write(game.checkpoint_path, _wrap(3))
+			_write(game.checkpoint_path, _wrap(SaveLoad.SAVE_VERSION + 1))
 		game.status_message = ""
 		game.status_message_left = 0.0
 		game._on_day_started(2)
@@ -543,7 +543,7 @@ func _test_refusal_feedback() -> void:
 	for refused: bool in [false, true]:
 		var game := _spawn_game()
 		if refused:
-			_write(game.save_path, _wrap(3))
+			_write(game.save_path, _wrap(SaveLoad.SAVE_VERSION + 1))
 		var md5 := FileAccess.get_md5(game.save_path) if refused else ""
 		game.begin_shift()
 		game.day_cycle.deserialize({"elapsed_seconds": 70.0, "current_day": 2, "completed": false})

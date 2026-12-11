@@ -341,7 +341,6 @@ const PRIME_COMPLETE_RANK := 13
 const PRIME_TRACKS := ["expansion", "broker"]
 const PRIME_MARK_SUFFIX := " · +1 Prime mark"
 const PRIME_QUICK_TURN_SUFFIX := " · QUICK TURN %s"
-const PRIME_COMPLETE_SUFFIX := " · WORKS COMPLETE"
 const PRIME_EXPANSION_STATUS := "PRIME WORKS: EXPANSION %d · Reclaimer slots %d"
 const PRIME_BROKER_STATUS := "PRIME WORKS: BROKER %d · contracts %d%% off"
 var prime_expansion := 0
@@ -362,6 +361,8 @@ const RECLAIMER_TIER_MK3 := VaultBuilding.RECLAIMER_TIER_MK3
 const FABRICATOR_MK3_STATUS := "Reclaimer Mk III fitted for 6 parts: 1 salvage every 3 s."
 var fabricator_parts := 0
 var fabricator_batch_left := 0.0
+# AUTO-FIT MK III (slice 8): opt-in; drains stored parts into Mk II Reclaimers inside the shared tick.
+var fabricator_auto := false
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
@@ -585,6 +586,9 @@ func _finish_away_catchup() -> void:
 		_away_report.recruits.clear()
 		_away_report.contracts.clear()
 		_away_report.fabricated_parts = 0
+		_away_report.contract_salvage = 0
+		_away_report.fabricator_salvage = 0
+		_away_report.auto_fitted = 0
 		player_orders.show_work_priorities(false)
 		player_orders.show_prime_works(false)
 		tutorial_open = false
@@ -1722,12 +1726,15 @@ func create_snapshot() -> Dictionary:
 				"expansion": prime_expansion,
 				"broker": prime_broker,
 			}
-		if fabricator_parts > 0 or fabricator_batch_left > 0.0:
+		if fabricator_parts > 0 or fabricator_batch_left > 0.0 or fabricator_auto:
 			snapshot[FABRICATOR_KEY] = {
 				"version": FABRICATOR_VERSION,
 				"parts": fabricator_parts,
 				"batch_left_tenths": _fabricator_batch_tenths(),
 			}
+			# Sparse: only an ON preference adds the key, so default-off saves keep the 3-key form.
+			if fabricator_auto:
+				snapshot[FABRICATOR_KEY]["auto"] = true
 		if not milestone_claimed_ids.is_empty() or milestone_anniversaries > 0:
 			snapshot[MILESTONES_KEY] = {
 				"version": 1,
@@ -1885,6 +1892,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			var fab: Dictionary = snapshot[FABRICATOR_KEY]
 			fabricator_parts = int(fab.parts)
 			fabricator_batch_left = float(int(fab.batch_left_tenths)) / 10.0
+			fabricator_auto = bool(fab.get("auto", false))
 	_sync_fabricator_glow()
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
@@ -3373,6 +3381,7 @@ func _reset_keep_running() -> void:
 	prime_broker = 0
 	fabricator_parts = 0
 	fabricator_batch_left = 0.0
+	fabricator_auto = false
 	milestone_claimed_ids.clear()
 	milestone_anniversaries = 0
 	milestone_last_claim_text = ""
@@ -4399,6 +4408,8 @@ func _sign_contract() -> bool:
 	var price := contract_price(n)
 	food_system.salvage -= price
 	food_system.meals -= CONTRACT_MEALS
+	if _away_running:
+		_away_report.contract_salvage += price
 	contract_active = true
 	contract_elapsed = 0.0
 	var seconds := int(contract_duration(n))
@@ -4508,7 +4519,7 @@ static func contract_payoff_suffix(rank: int) -> String:
 		return ""
 	var seconds := int(QUICK_TURN_SECONDS[step + 1])
 	var suffix := PRIME_QUICK_TURN_SUFFIX % ("%d:%02d" % [seconds / 60, seconds % 60])
-	return suffix + PRIME_COMPLETE_SUFFIX if rank == PRIME_COMPLETE_RANK else suffix
+	return suffix
 
 
 # One level per call; marks are free to spend but never while away, ended or before contracts open.
@@ -4619,6 +4630,8 @@ func fabricator_mk3_count() -> int:
 func _advance_fabricator(delta_seconds: float) -> void:
 	var fab := get_fabricator()
 	if ended or fab == null or not fab.complete:
+		# Stored parts fit without a running (or any) Fabricator, like the manual fit.
+		_auto_fit_reclaimers()
 		_sync_fabricator_glow()
 		return
 	var running := fab.powered and not fab.manually_disabled
@@ -4629,6 +4642,8 @@ func _advance_fabricator(delta_seconds: float) -> void:
 			fabricator_batch_left = 0.0
 			if _away_running:
 				_away_report.fabricated_parts += 1
+	# Finish a paid batch -> drain fits -> consider the next batch.
+	_auto_fit_reclaimers()
 	if (
 		fabricator_batch_left == 0.0
 		and running
@@ -4639,6 +4654,8 @@ func _advance_fabricator(delta_seconds: float) -> void:
 		var taken := food_system.take_salvage(FABRICATOR_BATCH_SALVAGE)
 		if taken == FABRICATOR_BATCH_SALVAGE:
 			fabricator_batch_left = FABRICATOR_BATCH_SECONDS
+			if _away_running:
+				_away_report.fabricator_salvage += FABRICATOR_BATCH_SALVAGE
 		else:
 			food_system.add_salvage(taken)
 	_sync_fabricator_glow()
@@ -4696,7 +4713,14 @@ func can_fit_reclaimer_mk3(building_id: int) -> bool:
 func fit_reclaimer_mk3(building_id: int) -> bool:
 	if not can_fit_reclaimer_mk3(building_id):
 		return false
-	var building := get_building_by_id(building_id)
+	_apply_reclaimer_mk3(get_building_by_id(building_id))
+	status_message = FABRICATOR_MK3_STATUS
+	status_message_left = 4.0
+	return true
+
+
+# The one Mk III mutation (manual and auto): 6 parts, tier, the production fraction kept, recalcs.
+func _apply_reclaimer_mk3(building: VaultBuilding) -> void:
 	var fraction := building.production_progress / building.get_reclaim_seconds()
 	fabricator_parts -= RECLAIMER_MK3_PARTS
 	building.upgrade_tier = RECLAIMER_TIER_MK3
@@ -4705,9 +4729,34 @@ func fit_reclaimer_mk3(building_id: int) -> bool:
 	power_grid.recalculate(buildings)
 	job_system.reconcile_recreation_state()
 	oxygen_system.refresh_rates(residents, buildings, breach_system.is_open())
-	status_message = FABRICATOR_MK3_STATUS
-	status_message_left = 4.0
+
+
+# Takes effect on the next simulation tick; never advances the Fabricator (no batch bought while paused).
+func set_fabricator_auto(on: bool) -> bool:
+	if away_active() or not fabricator_unlocked():
+		return false
+	fabricator_auto = on
 	return true
+
+
+# AUTO-FIT: silent, live and away. Target: complete non-core Mk II Reclaimers, powered and enabled
+# first, then the lowest building_id (game.buildings is never reordered).
+func _auto_fit_reclaimers() -> void:
+	while fabricator_auto and fabricator_unlocked() and fabricator_parts >= RECLAIMER_MK3_PARTS:
+		var target: VaultBuilding = null
+		var target_running := false
+		for building in buildings:
+			if building.kind != VaultBuilding.Kind.RECLAIMER or not building.complete or building.is_emergency_core or building.upgrade_tier != VaultBuilding.UPGRADE_TIER_MAX:
+				continue
+			var running := building.powered and not building.manually_disabled
+			if target == null or (running and not target_running) or (running == target_running and building.building_id < target.building_id):
+				target = building
+				target_running = running
+		if target == null:
+			return
+		_apply_reclaimer_mk3(target)
+		if _away_running:
+			_away_report.auto_fitted += 1
 
 
 # Paid batch: remaining time in tenths, rounded up (tolerance for 0.1 s float steps), 1..300; 0 for none.
@@ -4722,7 +4771,8 @@ func _valid_fabricator_snapshot(snapshot: Dictionary) -> bool:
 	if not snapshot.has(KEEP_RUNNING_KEY) or _snapshot_contracts_done(snapshot) < FABRICATOR_UNLOCK_RANK:
 		return false
 	var fab: Variant = snapshot[FABRICATOR_KEY]
-	if not fab is Dictionary or fab.size() != 3:
+	# The legacy 3 keys, or those 3 plus a bool "auto" (slice 8, save version 3).
+	if not fab is Dictionary or not (fab.size() == 3 or (fab.size() == 4 and typeof(fab.get("auto")) == TYPE_BOOL)):
 		return false
 	for key: String in ["version", "parts", "batch_left_tenths"]:
 		if not fab.has(key):

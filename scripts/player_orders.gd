@@ -3932,6 +3932,8 @@ func _refresh_inspector() -> void:
 		return
 	var building := game.get_building_by_id(game.selected_building_id)
 	if building != null:
+		if game.fabricator_unlocked() and building.kind == VaultBuilding.Kind.RECLAIMER and building.get_display_name().to_upper() != inspector_title.text:
+			_last_inspected_building_id = -1
 		if _last_inspected_building_id != building.building_id:
 			_last_inspected_building_id = building.building_id
 			call_deferred("_reveal_fixture_controls")
@@ -5254,7 +5256,9 @@ func away_summary(report: Dictionary) -> Array:
 		var recruited: Array = [] if bool(report.get("rolled_back", false)) else report.get("recruits", [])
 		var contracted: Array = [] if bool(report.get("rolled_back", false)) else report.get("contracts", [])
 		var fabricated := 0 if bool(report.get("rolled_back", false)) else int(report.get("fabricated_parts", 0))
-		if earned > 0 or not recruited.is_empty() or not contracted.is_empty() or fabricated > 0:
+		var fitted := 0 if bool(report.get("rolled_back", false)) else int(report.get("auto_fitted", 0))
+		var signed := 0 if bool(report.get("rolled_back", false)) else int(report.get("contract_salvage", 0))
+		if earned > 0 or not recruited.is_empty() or not contracted.is_empty() or fabricated > 0 or fitted > 0 or signed > 0:
 			# Under a day nothing else is reported, but Reclaimer income and a recruit are real: say so,
 			# never "Nothing changed".
 			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
@@ -5264,8 +5268,8 @@ func away_summary(report: Dictionary) -> Array:
 				lines.append([VaultAway.contracts_line(contracted), "reward"])
 			if earned > 0:
 				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
-			if fabricated > 0:
-				lines.append([VaultAway.fabricator_line(fabricated), "muted"])
+			if fabricated > 0 or fitted > 0:
+				lines.append([away_parts_line(report), "muted"])
 			return lines
 		lines.append([AWAY_STEADY_TEXT, "lead"])
 		return lines
@@ -5282,12 +5286,16 @@ func away_summary(report: Dictionary) -> Array:
 				losses.append("%d %s" % [int(pair[0]), pair[1]])
 		if not gains.is_empty():
 			lines.append([" · ".join(gains), "reward"])
-		if not losses.is_empty():
+		var spent := away_spent_note(report)
+		if losses.size() == 1 and int(report.get("meals_delta", 0)) >= 0 and not spent.is_empty():
+			# Salvage spent on contracts or parts is not a loss: same row, neutral tone.
+			lines.append(["%s · %s" % [losses[0], spent], "muted"])
+		elif not losses.is_empty():
 			lines.append([" · ".join(losses), "loss"])
 		if int(report.get("reclaimed_salvage", 0)) > 0:
 			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
-		if int(report.get("fabricated_parts", 0)) > 0:
-			lines.append([VaultAway.fabricator_line(int(report.fabricated_parts)), "muted"])
+		if not away_parts_line(report).is_empty():
+			lines.append([away_parts_line(report), "muted"])
 		var recruits: Array = report.get("recruits", [])
 		if not recruits.is_empty():
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
@@ -5305,9 +5313,12 @@ func away_summary(report: Dictionary) -> Array:
 				lines.append(["The crew are doing well", "body"])
 			else:
 				lines.append(["Lowest mood: %s %d" % [str(report.get("lowest_name", "")), int(report.get("lowest_mood", 0))], "body"])
-	if days <= 0 and not stop.is_empty() and int(report.get("fabricated_parts", 0)) > 0:
-		# A same-day danger stop skips both branches above; its parts are still real.
-		lines.append([VaultAway.fabricator_line(int(report.fabricated_parts)), "muted"])
+	if days <= 0 and not stop.is_empty():
+		# A same-day danger stop skips both branches above; its income, parts and fits are still real.
+		if int(report.get("reclaimed_salvage", 0)) > 0:
+			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
+		if not away_parts_line(report).is_empty():
+			lines.append([away_parts_line(report), "muted"])
 	if not stop.is_empty():
 		var day := int(report.get("day_to", 0))
 		# The fact and the advice are separate rows, so the advice never wraps "Next." onto a row alone.
@@ -5319,6 +5330,28 @@ func away_summary(report: Dictionary) -> Array:
 	if bool(report.get("capped", false)):
 		lines.append([AWAY_CAP_TEXT, "hint"])
 	return lines
+
+
+# The parts row with any auto-fits folded in; "" when neither happened.
+func away_parts_line(report: Dictionary) -> String:
+	var parts := int(report.get("fabricated_parts", 0))
+	var fitted := int(report.get("auto_fitted", 0))
+	if fitted <= 0:
+		return VaultAway.fabricator_line(parts) if parts > 0 else ""
+	if parts <= 0:
+		return "Auto-fit %d Reclaimer Mk III" % fitted
+	return VaultAway.fabricator_line(parts) + " · %d Mk III fitted" % fitted
+
+
+# "1400 spent on contracts" when real away debits cover the salvage drop; "" otherwise.
+func away_spent_note(report: Dictionary) -> String:
+	var on_contracts := int(report.get("contract_salvage", 0))
+	var on_parts := int(report.get("fabricator_salvage", 0))
+	var delta := int(report.get("salvage_delta", 0))
+	if delta >= 0 or on_contracts + on_parts < -delta:
+		return ""
+	var what := "contracts and parts" if on_contracts > 0 and on_parts > 0 else "contracts" if on_contracts > 0 else "parts"
+	return "%d spent on %s" % [on_contracts + on_parts, what]
 
 
 # Every claim on one line: up to three titles, fewer if they would wrap, the rest as "+K more".
@@ -6082,6 +6115,12 @@ func _show_fixture_controls(building: VaultBuilding) -> void:
 
 
 func _show_fixture_upgrade(building: VaultBuilding) -> void:
+	if building.kind == VaultBuilding.Kind.FABRICATOR:
+		fixture_upgrade_row.visible = true
+		fixture_upgrade_button.text = FABRICATOR_AUTO_TEXT.on if game.fabricator_auto else FABRICATOR_AUTO_TEXT.off
+		fixture_upgrade_button.tooltip_text = FABRICATOR_AUTO_TEXT.tooltip
+		fixture_upgrade_button.disabled = game.away_active()
+		return
 	if _mk3_row_offered(building):
 		fixture_upgrade_row.visible = true
 		fixture_upgrade_button.text = RECLAIMER_MK3_FIT_TEXT
@@ -6900,6 +6939,9 @@ func _on_fixture_upgrade_pressed() -> void:
 	var building := game.get_building_by_id(game.selected_building_id)
 	if building == null:
 		return
+	if building.kind == VaultBuilding.Kind.FABRICATOR:
+		game.set_fabricator_auto(not game.fabricator_auto)
+		return
 	if _mk3_row_offered(building):
 		game.fit_reclaimer_mk3(building.building_id)
 		return
@@ -7227,6 +7269,11 @@ func keep_running_default_step() -> Dictionary:
 const RECLAIMER_INSPECTOR_TEXT := "+1 salvage per 8 s\nMk II: 1 per 5 s"
 const RECLAIMER_MK3_INSPECTOR_TEXT := "Mk III: +1 salvage per 3 s\nFitted with 6 Fabricator parts"
 const RECLAIMER_MK3_FIT_TEXT := "FIT MK III · 6 PARTS"
+const FABRICATOR_AUTO_TEXT := {
+	"off": "AUTO-FIT MK III · OFF",
+	"on": "AUTO-FIT MK III · ON",
+	"tooltip": "Fits Mk III on a finished Mk II Reclaimer whenever 6 parts are stored, also while you are away.",
+}
 const RECLAIMER_NEXT := {
 	"first": "Next: YOU place a Reclaimer · THEY earn salvage",
 	"more": "Next: YOU place Reclaimer %d/%d · THEY earn more salvage",
@@ -7266,8 +7313,13 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 		var n := game.contract_number()
 		if game.contract_active:
 			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"}
-		if game.contract_signable() == "":
+		var reason := game.contract_signable()
+		if reason == "":
 			return {"text": CONTRACT_TEXT.sign_next % n, "tool": "select"}
+		if reason == "meals":
+			return {"text": CONTRACT_TEXT.meals_next % [game.contract_meals_floor(), n], "tool": "select"}
+		if reason == "blueprint" or reason == "hungry":
+			return {"text": CONTRACT_TEXT[reason + "_next"] % n, "tool": "select"}
 		if game.contracts_done < VaultGame.CONTRACT_MAX_DONE:
 			return {"text": CONTRACT_TEXT.short_next % n, "tool": "select"}
 	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
@@ -7291,7 +7343,7 @@ func _fabricator_next_step() -> Dictionary:
 		return {"text": FABRICATOR_NEXT.place, "tool": FAB_TOOL}
 	if fab != null and fab.complete and not fab.powered and not fab.manually_disabled:
 		return {"text": FABRICATOR_NEXT.power, "tool": "select"}
-	if game.fabricator_parts >= VaultGame.RECLAIMER_MK3_PARTS:
+	if not game.fabricator_auto and game.fabricator_parts >= VaultGame.RECLAIMER_MK3_PARTS:
 		for building: VaultBuilding in game.buildings:
 			if building.kind == VaultBuilding.Kind.RECLAIMER and building.complete and not building.is_emergency_core and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX:
 				return {"text": FABRICATOR_NEXT.fit, "tool": "select"}
@@ -7362,6 +7414,9 @@ const CONTRACT_TEXT := {
 	"sign_next": "Next: YOU sign Contract %d · THEY run it",
 	"running_next": "Next: YOU keep the vault running · THEY run Contract %d",
 	"short_next": "Next: YOU keep the vault running · THEY earn salvage for Contract %d",
+	"meals_next": "Next: YOU run the kitchen · THEY stock %d meals for Contract %d",
+	"blueprint_next": "Next: YOU leave Haul + Craft on · THEY finish builds for Contract %d",
+	"hungry_next": "Next: YOU keep meals coming · THEY feed the crew for Contract %d",
 }
 var contract_button: Button
 var contract_auto_box: CheckBox
@@ -7792,7 +7847,10 @@ func _refresh_contracts() -> void:
 		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_duration(n))
 		var short := contract_short_text(reason)
 		contract_button.tooltip_text = tooltip if short.is_empty() else "%s\n%s" % [short, tooltip]
-		annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(price + VaultGame.CONTRACT_SALVAGE_FLOOR), 0.0, 1.0)
+		if reason == "meals":
+			annex_bar.value = clampf(float(game.food_system.meals) / float(game.contract_meals_floor()), 0.0, 1.0)
+		else:
+			annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(price + VaultGame.CONTRACT_SALVAGE_FLOOR), 0.0, 1.0)
 	contract_auto_box.set_pressed_no_signal(game.contract_auto)
 	contract_auto_box.disabled = game.away_active()
 	prime_works_button.text = prime_works_button_text()

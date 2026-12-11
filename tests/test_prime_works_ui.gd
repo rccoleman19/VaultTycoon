@@ -574,14 +574,14 @@ func _test_welcome_status() -> void:
 	var ten := _ten()
 	ten.contracts_done = 12
 	_finish_current(ten)
-	_assert_equal(ten.status_message, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00 · WORKS COMPLETE", "fixture: the rank-13 status")
+	_assert_equal(ten.status_message, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00", "fixture: the rank-13 status")
 	ten.set_tool("select")
-	ten.status_message = "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00 · WORKS COMPLETE"
+	ten.status_message = "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00"
 	ten.status_message_left = 10.0
 	ten.player_orders.refresh()
 	await _layout()
 	var label: Label = ten.player_orders.tool_status
-	_assert_true(label.text.ends_with("WORKS COMPLETE"), "the status label carries it: %s" % label.text)
+	_assert_true(label.text.ends_with("QUICK TURN 3:00") and not label.text.contains("WORKS COMPLETE"), "the status label carries it, no WORKS COMPLETE: %s" % label.text)
 	var width := _text_width(label, label.text)
 	print("RANK13 STATUS width %.0f in %.0f" % [width, label.size.x])
 	_assert_true(width <= label.size.x + 0.5, "the rank-13 status fits the bottom status label (%.0f in %.0f)" % [width, label.size.x])

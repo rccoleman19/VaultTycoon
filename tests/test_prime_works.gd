@@ -250,7 +250,7 @@ func _test_payoffs() -> void:
 		[8, "CONTRACT 8 DONE · rank 8 VAULT PRIME ★4 · payday +10 mood · +1 Prime mark"],
 		[10, "CONTRACT 10 DONE · rank 10 VAULT PRIME ★6 · payday +10 mood · QUICK TURN 4:00"],
 		[12, "CONTRACT 12 DONE · rank 12 VAULT PRIME ★8 · payday +10 mood · +1 Prime mark"],
-		[13, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00 · WORKS COMPLETE"],
+		[13, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00"],
 		[14, "CONTRACT 14 DONE · rank 14 VAULT PRIME ★10 · payday +10 mood"],
 		[20, "CONTRACT 20 DONE · rank 20 VAULT PRIME ★16 · payday +10 mood"],
 	]

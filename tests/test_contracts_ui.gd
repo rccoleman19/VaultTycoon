@@ -59,7 +59,7 @@ func _test_card_states() -> void:
 	_card(game)
 	_assert_true(orders.contract_button.disabled, "S+63: disabled")
 	_stock(game, 404, floor - 1)
-	_assert_variants_equal(_card(game), [true, "RANK 2 · SALVAGE DEPOT · %d crew" % crew, 1.0, false, true, true, true], "short on meals")
+	_assert_variants_equal(_card(game), [true, "RANK 2 · SALVAGE DEPOT · %d crew" % crew, snappedf(float(floor - 1) / float(floor), 0.0001), false, true, true, true], "short on meals: bar = meals / floor")
 	_assert_equal(orders.contract_button.tooltip_text, "Needs %d meals\n" % floor + TOOLTIP_3, "the meals reason")
 	_stock(game, 404, floor)
 	var blueprint := _reclaimer(game, false)

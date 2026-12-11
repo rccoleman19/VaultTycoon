@@ -3,7 +3,7 @@ extends Node
 
 # Rule for every later change: adding or extending persisted state that an older reader would drop
 # bumps SAVE_VERSION (same v2 file names), so older builds refuse the save instead of trimming it.
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 const DEFAULT_PATH := "user://vault_wing_save_v2.json"
 const CHECKPOINT_PATH := "user://vault_wing_checkpoint_v2.json"
 # Pre-gate builds read and write these names. This build only ever reads LEGACY_PATH, as the default
