@@ -230,6 +230,7 @@ var _wing_ledger_fit_queued := false
 var _ledger_snapshot: Dictionary = {}
 var _ledger_page := 0
 var help_button: Button
+var sound_button: Button
 var breach_warning_panel: PanelContainer
 var breach_resume_button: Button
 var outcome_panel: PanelContainer
@@ -734,6 +735,17 @@ func _build_interface() -> void:
 			help_button.custom_minimum_size = Vector2(72, 36)
 			help_button.pressed.connect(open_help)
 			row.add_child(help_button)
+			sound_button = Button.new()
+			sound_button.name = "SoundButton"
+			sound_button.tooltip_text = "Toggle sound [M]"
+			sound_button.custom_minimum_size = Vector2(96, 36)
+			# One point smaller so SOUND OFF stays inside the 96 px slot instead of widening the row.
+			sound_button.add_theme_font_size_override("font_size", 15)
+			sound_button.pressed.connect(func() -> void:
+				if game.vault_audio != null:
+					game.vault_audio.toggle_mute())
+			row.add_child(sound_button)
+			refresh_sound_button()
 	var tab_rail := HBoxContainer.new()
 	tab_rail.name = "ArchitectTabs"
 	tab_rail.add_theme_constant_override("separation", 4)
@@ -759,6 +771,11 @@ func _build_interface() -> void:
 	_build_breach_warning()
 	_build_outcome()
 	_build_away_card()
+
+
+func refresh_sound_button() -> void:
+	if sound_button != null:
+		sound_button.text = "SOUND OFF" if game.vault_audio != null and game.vault_audio.muted else "SOUND ON"
 
 
 func _refresh_reclaimer_build_button(suggested: String) -> void:

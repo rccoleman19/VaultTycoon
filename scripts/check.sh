@@ -94,6 +94,7 @@ run_godot_check charter --script res://tests/test_charter.gd
 run_godot_check charter-ui --script res://tests/test_charter_ui.gd
 run_godot_check away-overtime --script res://tests/test_away_overtime.gd
 run_godot_check wing-ledger --script res://tests/test_wing_ledger.gd
+run_godot_check vault-audio --script res://tests/test_vault_audio.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd
 run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd

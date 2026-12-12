@@ -9,6 +9,8 @@ signal away_progress(done: int, total: int, day: int)
 signal away_finished(report: Dictionary)
 
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
+# Preloaded like VaultMilestones so a fresh clone resolves it without a class-cache entry.
+const VaultAudio := preload("res://scripts/vault_audio.gd")
 const VaultAway := preload("res://scripts/vault_away.gd")
 const AWAY_KEY := "away"
 const SIMULATION_TICK := 0.1
@@ -372,6 +374,9 @@ var fabricator_auto := false
 var reclaim_elapsed := 0.0
 var reclaim_paid := 0
 var idle_start_prefs_path := "user://vault_prefs.cfg"
+# VAULT SOUND: [audio] muted lives in the same prefs file; tests inject their own path before add_child().
+var audio_prefs_path := VaultAudio.DEFAULT_PREFS_PATH
+var vault_audio: VaultAudio
 var idle_start_stage := 0 # 0 not taken, 1 start queued (Air pending), 2 Air placed (step 3 waits for the seal), 3 done
 var _idle_start_next_id := -1
 var _idle_start_floor_count := -1
@@ -424,6 +429,10 @@ func _ready() -> void:
 	breach_system.warning_started.connect(_on_breach_warning_started)
 	breach_system.breach_opened.connect(_on_breach_opened)
 	breach_system.breach_sealed.connect(_on_breach_sealed)
+	vault_audio = VaultAudio.new()
+	vault_audio.name = "VaultAudio"
+	add_child(vault_audio)
+	vault_audio.setup(self)
 	player_orders.setup(self)
 	_enable_3d_play_view()
 	new_game(true)
@@ -1040,7 +1049,10 @@ func issue_order(cell: Vector2i) -> bool:
 func place_blueprint(kind: int, cell: Vector2i) -> bool:
 	if away_active():
 		return false
-	return _place_blueprint(kind, cell)
+	var placed := _place_blueprint(kind, cell)
+	if placed and vault_audio != null:
+		vault_audio.blueprint_placed()
+	return placed
 
 
 # The Cook uses the same build path even while player commands are locked.
@@ -2701,6 +2713,11 @@ func _issue_drafted_move(resident: VaultResident, cell: Vector2i) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	# M mutes everywhere: briefing, ledger, breach modal, WELCOME BACK. A held key never repeats it.
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_M and vault_audio != null:
+		vault_audio.toggle_mute()
+		get_viewport().set_input_as_handled()
+		return
 	if away_active():
 		get_viewport().set_input_as_handled()
 		return
@@ -4535,6 +4552,8 @@ func _complete_contract() -> void:
 	_refresh_milestone_status()
 	if _away_running:
 		_away_report.contracts.append(n)
+	if vault_audio != null:
+		vault_audio.contract_completed(charter_star)
 
 
 func _contract_elapsed_tenths() -> int:
