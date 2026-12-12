@@ -313,7 +313,7 @@ func _test_schema_exact() -> void:
 
 
 func _test_save_version_three() -> void:
-	_assert_equal(SaveLoad.SAVE_VERSION, 3, "SAVE_VERSION is 3")
+	_assert_equal(SaveLoad.SAVE_VERSION, 4, "SAVE_VERSION is 4")
 	_assert_equal(SaveLoad.DEFAULT_PATH, "user://vault_wing_save_v2.json", "same v2 file name")
 	var source := _fab_vault(13, 1000)
 	_fabricator(source)
@@ -325,18 +325,18 @@ func _test_save_version_three() -> void:
 	var sl := SaveLoad.new()
 	_assert_true(bool(sl.save_snapshot(current, V3_PATH).get("ok", false)), "writes")
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(V3_PATH))
-	_assert_equal(parsed.get("version"), 3.0, "the wrapper says 3")
-	for version: int in [1, 2, 3]:
+	_assert_equal(parsed.get("version"), 4.0, "the wrapper says 4")
+	for version: int in [1, 2, 3, 4]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(V3_PATH + ".bak"))
 		var file := FileAccess.open(V3_PATH, FileAccess.WRITE)
-		file.store_string(JSON.stringify({"version": version, "game": current if version == 3 else legacy}))
+		file.store_string(JSON.stringify({"version": version, "game": current if version >= 3 else legacy}))
 		file.close()
 		var result: Dictionary = sl.load_snapshot(V3_PATH)
 		_assert_true(bool(result.get("ok", false)), "version %d reads" % version)
 	var newer := FileAccess.open(V3_PATH, FileAccess.WRITE)
-	newer.store_string(JSON.stringify({"version": 4, "game": current}))
+	newer.store_string(JSON.stringify({"version": SaveLoad.SAVE_VERSION + 1, "game": current}))
 	newer.close()
-	_assert_true(bool(sl.load_snapshot(V3_PATH).get("newer", false)), "version 4 is newer")
+	_assert_true(bool(sl.load_snapshot(V3_PATH).get("newer", false)), "SAVE_VERSION + 1 is newer")
 	# A 3-key v2 endgame save loads with auto off, over a live ON.
 	var v2 := FileAccess.open(V3_PATH, FileAccess.WRITE)
 	v2.store_string(JSON.stringify({"version": 2, "game": legacy}))

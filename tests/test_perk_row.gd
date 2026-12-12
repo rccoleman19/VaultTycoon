@@ -153,7 +153,7 @@ func _test_record_line() -> void:
 	_assert_false(game.best_enabled(), "Best is disabled for this legacy record-only fixture")
 	_assert_true(game.player_orders.outcome_record.is_visible_in_tree(), "without Best the original record and perk suffix remain visible")
 	var record := game.wing_records().get_record(0x0777)
-	_assert_equal(record.keys().size(), 4, "records keep their four fields")
+	_assert_equal(record.keys().size(), 5, "records keep their five fields")
 	_dispose(game)
 	_clean()
 

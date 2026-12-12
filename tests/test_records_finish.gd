@@ -58,7 +58,7 @@ func _test_win() -> void:
 	_assert_equal(int(game.player_orders.crew_grade()["stars"]), 3, "a full-marks crew")
 	_win(game)
 	_assert_true(game.ended and game.outcome == "win", "the run is won")
-	_assert_equal(game.wing_records().get_record(4242), {"ever_won": true, "best_stars": 3, "best_day": 7, "annex": false}, "the win is recorded with its grade")
+	_assert_equal(game.wing_records().get_record(4242), {"ever_won": true, "best_stars": 3, "best_day": 7, "annex": false, "best_rank": 0}, "the win is recorded with its grade")
 	_assert_true(game.player_orders.outcome_record.visible, "the record line shows")
 	_assert_equal(game.player_orders.outcome_record.text, "BEST ★★★ · NEW RECORD\nSUBLEVEL 06 UNLOCKED · EARLY HATCH", "first win is a new record (and opens 06)")
 	var bytes := _bytes()
@@ -135,7 +135,7 @@ func _test_loss() -> void:
 	_assert_false(game.best_enabled(), "root-level test store leaves Best disabled: legacy record text remains")
 	game.day_cycle.current_day = 3
 	game._finish_loss()
-	_assert_equal(game.wing_records().get_record(77), {"ever_won": false, "best_stars": null, "best_day": 3, "annex": false}, "the loss is recorded with its day")
+	_assert_equal(game.wing_records().get_record(77), {"ever_won": false, "best_stars": null, "best_day": 3, "annex": false, "best_rank": 0}, "the loss is recorded with its day")
 	_assert_equal(game.player_orders.outcome_record.text, "FURTHEST DAY 3 · NEW RECORD", "loss shows the furthest day")
 	_assert_true(game.player_orders.outcome_record.is_visible_in_tree(), "without Best the original furthest-day line is visible")
 	_assert_equal(game.player_orders.outcome_title.text, "WING LOST", "loss title unchanged")

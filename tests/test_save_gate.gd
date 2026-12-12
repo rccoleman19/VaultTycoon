@@ -1,6 +1,6 @@
 extends "res://tests/fabricator_base.gd"
 
-# SAVE GATE (slice 7): v2 file names with wrapper version 3 (slice 8; same v2 names), v1 read anywhere, a read-only legacy
+# SAVE GATE (slice 7): v2 file names with wrapper version 4 (slice 9; same v2 names), v1 read anywhere, a read-only legacy
 # fallback for the default slot only, newer saves refused from the header (primary or backup) and
 # never written over by any writer, and refusals surfaced in the existing labels.
 
@@ -31,8 +31,8 @@ func _run() -> void:
 	var source := _pre_win()
 	_snap = _round(source.create_snapshot())
 	_dispose(source)
-	_run_case("paths isolate old builds: v2 names, version 3, no legacy file", _test_paths)
-	_run_case("versions at any path: 1, 2 and 3 load, malformed refused, 4+ newer", _test_versions)
+	_run_case("paths isolate old builds: v2 names, version 4, no legacy file", _test_paths)
+	_run_case("versions at any path: 1, 2, 3 and 4 load, malformed refused, 5+ newer", _test_versions)
 	_run_case("legacy migration is read-only", _test_legacy_migration)
 	_run_case("a v2 primary or backup blocks the legacy fallback", _test_v2_blocks_legacy)
 	_run_case("custom paths and the checkpoint never read legacy", _test_custom_no_fallback)
@@ -110,7 +110,7 @@ func _wing_json(game: VaultGame) -> String:
 
 func _test_paths() -> void:
 	_clear()
-	_assert_equal(SaveLoad.SAVE_VERSION, 3, "SAVE_VERSION is 3")
+	_assert_equal(SaveLoad.SAVE_VERSION, 4, "SAVE_VERSION is 4")
 	_assert_equal(SaveLoad.DEFAULT_PATH, "user://vault_wing_save_v2.json", "default slot has the v2 name")
 	_assert_equal(SaveLoad.CHECKPOINT_PATH, "user://vault_wing_checkpoint_v2.json", "checkpoint has the v2 name")
 	_assert_equal(SaveLoad.LEGACY_PATH, "user://vault_wing_save.json", "legacy slot keeps the old name")
@@ -137,7 +137,7 @@ func _test_versions() -> void:
 	_clear()
 	var expected := JSON.stringify(_snap)
 	for path: String in [CUSTOM, SaveLoad.DEFAULT_PATH, SaveLoad.LEGACY_PATH, SaveLoad.CHECKPOINT_PATH]:
-		for version: Variant in [1, 2, 3, 1.0, 2.0, 3.0]:
+		for version: Variant in [1, 2, 3, 4, 1.0, 2.0, 3.0, 4.0]:
 			_clear()
 			_write(path, _wrap(version))
 			var result := _sl.load_snapshot(path)

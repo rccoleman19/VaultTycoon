@@ -249,6 +249,12 @@ var reclaim_active := false
 var reclaim_paused := false
 var keep_running := false
 var keep_running_seconds := 0.0
+# Frozen at KEEP RUNNING; this wing's own stars only help a later wing.
+var charter_marks := 0
+# LOAD is read-only. Reconcile historical ranks on the first live simulation tick.
+var _record_progress_pending := false
+# Legacy paid Annex saves reconcile on LOAD, but their records still wait for a live tick.
+var _restoring_keep_running := false
 const MILESTONES_KEY := "milestones"
 var milestone_claimed_ids: Array[String] = []
 var milestone_anniversaries := 0
@@ -619,6 +625,8 @@ func _finish_away_catchup() -> void:
 	_simulation_accumulator = 0.0
 	away_progress.emit(int(_away_report.ran_ticks), int(_away_report.credited_ticks), keep_running_day())
 	_away_running = false
+	if not bool(_away_report.rolled_back):
+		_record_progress(annex_done)
 	_refresh_milestone_status()
 	_save_day_checkpoint()
 	save_game(false)
@@ -796,6 +804,9 @@ func begin_shift() -> void:
 func _simulation_step(delta_seconds: float) -> void:
 	if ended or outcome == "death":
 		return
+	if _record_progress_pending and keep_running and not _away_running:
+		_record_progress_pending = false
+		_record_progress(annex_done)
 	# Clock restoration can skip day_started, even with a completed Day 7 clock.
 	# Reconcile before work; the announcement latch preserves canceled expeditions.
 	_reveal_supply_cache()
@@ -1697,6 +1708,8 @@ func create_snapshot() -> Dictionary:
 		if not ended and outcome == "":
 			snapshot[AWAY_KEY] = {"version": VaultAway.SAVE_VERSION, "saved_at": _away_now()}
 		snapshot[KEEP_RUNNING_KEY] = {"version": KEEP_RUNNING_VERSION, "seconds": keep_running_seconds}
+		if charter_marks > 0:
+			snapshot[KEEP_RUNNING_KEY]["charter"] = charter_marks
 		snapshot[ANNEX_KEY] = {
 			"version": ANNEX_VERSION,
 			"meals": annex_meals,
@@ -1854,6 +1867,9 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	if snapshot.has(KEEP_RUNNING_KEY):
 		keep_running = true
 		keep_running_seconds = float(snapshot[KEEP_RUNNING_KEY].seconds)
+		charter_marks = int(snapshot[KEEP_RUNNING_KEY].get("charter", 0))
+		_record_progress_pending = true
+		_restoring_keep_running = true
 		if snapshot.has(ANNEX_KEY):
 			var annex: Dictionary = snapshot[ANNEX_KEY]
 			annex_meals = int(annex.meals)
@@ -1893,6 +1909,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 			fabricator_parts = int(fab.parts)
 			fabricator_batch_left = float(int(fab.batch_left_tenths)) / 10.0
 			fabricator_auto = bool(fab.get("auto", false))
+		_restoring_keep_running = false
 	_sync_fabricator_glow()
 	_idle_start_next_id = -1
 	_idle_start_floor_count = -1
@@ -2215,6 +2232,10 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 	if snapshot.has(KEEP_RUNNING_KEY):
 		var kr: Variant = snapshot[KEEP_RUNNING_KEY]
 		if not kr is Dictionary or not _is_integer_in_range(kr.get("version"), KEEP_RUNNING_VERSION, KEEP_RUNNING_VERSION):
+			return false
+		if kr.size() != (3 if kr.has("charter") else 2):
+			return false
+		if kr.has("charter") and not _is_integer_in_range(kr.charter, 1, WingRecords.CHARTER_MAX):
 			return false
 		var kr_seconds: Variant = kr.get("seconds")
 		if typeof(kr_seconds) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(kr_seconds)) or float(kr_seconds) < 0.0:
@@ -3308,6 +3329,8 @@ func start_keep_running() -> bool:
 		return false
 	if not can_keep_running():
 		return false
+	# An old win-panel save freezes today's total; a Keep Running LOAD restores its saved value.
+	charter_marks = clampi(wing_records().charter_stars(), 0, WingRecords.CHARTER_MAX) if records_enabled() else 0
 	keep_running = true
 	keep_running_seconds = 0.0
 	ended = false
@@ -3315,6 +3338,8 @@ func start_keep_running() -> bool:
 	user_paused = false
 	player_orders.hide_outcome()
 	status_message = "Keep running: the seal win is recorded. The vault carries on."
+	if charter_marks > 0:
+		status_message = "Keep running: charter +%d Prime marks at rank 5." % charter_marks
 	status_message_left = 5.0
 	_refresh_milestone_status()
 	_save_day_checkpoint()
@@ -3358,6 +3383,9 @@ func _apply_recreation_seek() -> void:
 func _reset_keep_running() -> void:
 	keep_running = false
 	keep_running_seconds = 0.0
+	charter_marks = 0
+	_record_progress_pending = false
+	_restoring_keep_running = false
 	annex_meals = 0
 	annex_salvage = 0
 	annex_reserve = ANNEX_RESERVE_DEFAULT
@@ -4089,11 +4117,15 @@ func annex_resident_id() -> int:
 
 # Records x Keep Running seam: a kept-running vault already recorded its win at the finish. Each
 # new keep-running day raises best_day and a finished Annex sets the wing's annex badge (never
-# stars: they grade the 7-day run). Merges are max / OR, so repeats are harmless.
-func _record_progress(annex := false) -> void:
-	if not keep_running or not records_enabled():
-		return
-	wing_records().record(wing_seed, true, null, clampi(keep_running_day(), 1, WingRecords.MAX_DAY), sublevel, annex)
+# grade stars: they grade the 7-day run). Away gains publish only after settlement.
+# True only when a successful write raises this key across the Charter threshold.
+func _record_progress(annex := false) -> bool:
+	if not keep_running or _away_running or _restoring_keep_running or not records_enabled():
+		return false
+	var records := wing_records()
+	var previous_rank := int(records.get_record(wing_seed, sublevel).get("best_rank", 0)) if contracts_done >= PRIME_COMPLETE_RANK else 0
+	var written := records.record(wing_seed, true, null, clampi(keep_running_day(), 1, WingRecords.MAX_DAY), sublevel, annex, contracts_done)
+	return written and previous_rank < PRIME_COMPLETE_RANK and contracts_done >= PRIME_COMPLETE_RANK
 
 
 func annex_resident() -> VaultResident:
@@ -4433,12 +4465,15 @@ func _advance_contracts(delta_seconds: float) -> void:
 func _complete_contract() -> void:
 	var n := contract_number()
 	contracts_done = mini(n, CONTRACT_MAX_DONE)
+	var charter_star := _record_progress()
 	contract_active = false
 	contract_elapsed = 0.0
 	for resident in residents:
 		if resident.alive:
 			resident.needs.mood = minf(100.0, resident.needs.mood + CONTRACT_PAYDAY_MOOD)
-	status_message = CONTRACT_DONE_STATUS % [n, contracts_done, contract_title(contracts_done), contract_payoff_suffix(contracts_done)]
+	status_message = CONTRACT_DONE_STATUS % [n, contracts_done, contract_title(contracts_done), contract_payoff_suffix(contracts_done, charter_marks)]
+	if charter_star:
+		status_message += " · CHARTER STAR"
 	status_message_left = 10.0
 	_refresh_milestone_status()
 	if _away_running:
@@ -4468,12 +4503,17 @@ static func prime_marks_earned_for(done: int) -> int:
 	return x - floori(x / 3.0)
 
 
+static func prime_marks_entitled_for(done: int, charter: int) -> int:
+	var earned := prime_marks_earned_for(done)
+	return mini(2 * PRIME_TRACK_MAX, earned + (charter if earned > 0 else 0))
+
+
 static func quick_turn_level_for(done: int) -> int:
 	return floori(_prime_x(done) / 3.0)
 
 
 func prime_marks_earned() -> int:
-	return prime_marks_earned_for(contracts_done)
+	return prime_marks_entitled_for(contracts_done, charter_marks)
 
 
 func quick_turn_level() -> int:
@@ -4509,11 +4549,12 @@ static func contract_duration(n: int) -> float:
 	return float(QUICK_TURN_SECONDS[quick_turn_level_for(n - 1)])
 
 
-static func contract_payoff_suffix(rank: int) -> String:
+static func contract_payoff_suffix(rank: int, charter := 0) -> String:
 	if rank <= CONTRACT_SLOT_RANKS:
 		return CONTRACT_SLOT_SUFFIX
-	if rank in PRIME_MARK_RANKS:
-		return PRIME_MARK_SUFFIX
+	var marks := prime_marks_entitled_for(rank, charter) - prime_marks_entitled_for(rank - 1, charter)
+	if marks > 0:
+		return PRIME_MARK_SUFFIX if marks == 1 else " · +%d Prime marks" % marks
 	var step := QUICK_TURN_RANKS.find(rank)
 	if step < 0:
 		return ""
@@ -4563,7 +4604,13 @@ func _valid_prime_works_snapshot(snapshot: Dictionary) -> bool:
 		return false
 	if not _is_integer_in_range(prime.expansion, 0, PRIME_TRACK_MAX) or not _is_integer_in_range(prime.broker, 0, PRIME_TRACK_MAX):
 		return false
-	return int(prime.expansion) + int(prime.broker) <= prime_marks_earned_for(_snapshot_contracts_done(snapshot))
+	var incoming_charter := 0
+	var kr: Variant = snapshot.get(KEEP_RUNNING_KEY)
+	if kr is Dictionary and kr.has("charter"):
+		if not _is_integer_in_range(kr.charter, 1, WingRecords.CHARTER_MAX):
+			return false
+		incoming_charter = int(kr.charter)
+	return int(prime.expansion) + int(prime.broker) <= prime_marks_entitled_for(_snapshot_contracts_done(snapshot), incoming_charter)
 
 
 func _valid_contracts_snapshot(snapshot: Dictionary) -> bool:

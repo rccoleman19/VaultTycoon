@@ -7,11 +7,11 @@ extends RefCounted
 # is promoted, and recover from .bak on read. Missing, damaged or future-version sidecars never
 # stop the game: reads return no records, and writes refuse to replace data they cannot read.
 
-# Version 2 (records + ladder): keys name the sublevel ("06-1092"), best_day is the furthest day
-# reached (Keep Running days count past 7, capped at 999) and "annex" marks a finished Annex.
-# Version 1 files are migrated in memory on read and upgraded on the next write.
-const VERSION := 2
+# Version 3 (Vault Charter): best_rank keeps the furthest Keep Running contract rank. Versions
+# 1 and 2 migrate in memory only; their next successful write upgrades the sidecar.
+const VERSION := 3
 const LEGACY_VERSION := 1
+const LADDER_VERSION := 2
 const BASE_SUBLEVEL := 7
 const DEEPEST_SUBLEVEL := 3
 const DEFAULT_PATH := "user://wing_records.json"
@@ -20,6 +20,7 @@ const BACKUP_SUFFIX := ".bak"
 const QUARANTINE_SUFFIX := ".corrupt"
 const LEGACY_MAX_DAY := DayCycle.DAYS_TO_SURVIVE
 const MAX_DAY := 999
+const CHARTER_MAX := 3
 
 enum Status { MISSING, VALID, RECOVERED, CORRUPT, UNSUPPORTED }
 
@@ -92,11 +93,20 @@ func has_win_on(sublevel: int) -> bool:
 	return false
 
 
+func charter_stars() -> int:
+	var wings: Dictionary = read().wings
+	var stars := 0
+	for key: String in wings:
+		if int(wings[key].best_rank) >= VaultGame.PRIME_COMPLETE_RANK:
+			stars += 1
+	return mini(stars, CHARTER_MAX)
+
+
 # Merges one finished run into the wing's record: ever_won ORs, best_stars keeps the highest known
-# grade (null = no graded win yet), best_day keeps the highest day reached and annex ORs. Seed 0
-# does no I/O.
+# grade (null = no graded win yet), best_day and best_rank keep their maxima and annex ORs.
+# Seed 0 does no I/O.
 # Returns true only when the new record was written and promoted.
-func record(wing_seed: int, won: bool, stars: Variant, day: int, sublevel := BASE_SUBLEVEL, annex := false) -> bool:
+func record(wing_seed: int, won: bool, stars: Variant, day: int, sublevel := BASE_SUBLEVEL, annex := false, rank := 0) -> bool:
 	if wing_seed <= 0 or wing_seed > 0xFFFF:
 		return false
 	if sublevel < DEEPEST_SUBLEVEL or sublevel > BASE_SUBLEVEL:
@@ -107,13 +117,17 @@ func record(wing_seed: int, won: bool, stars: Variant, day: int, sublevel := BAS
 		return false
 	if annex and not won:
 		return false
+	if rank < 0 or rank > MAX_DAY:
+		return false
 	var current := read()
 	var status := int(current.status)
 	if status == Status.UNSUPPORTED:
 		return false
 	var wings: Dictionary = (current.wings as Dictionary).duplicate(true)
 	var key := key_for_seed(wing_seed, sublevel)
-	var entry: Dictionary = wings.get(key, {"ever_won": false, "best_stars": null, "best_day": 0, "annex": false})
+	var entry: Dictionary = wings.get(key, {"ever_won": false, "best_stars": null, "best_day": 0, "annex": false, "best_rank": 0})
+	if rank > 0 and not (bool(entry.ever_won) or won):
+		return false
 	var best_stars: Variant = entry.best_stars
 	if stars != null and (best_stars == null or int(stars) > int(best_stars)):
 		best_stars = int(stars)
@@ -122,6 +136,7 @@ func record(wing_seed: int, won: bool, stars: Variant, day: int, sublevel := BAS
 		"best_stars": best_stars,
 		"best_day": maxi(int(entry.best_day), day),
 		"annex": bool(entry.annex) or annex,
+		"best_rank": maxi(int(entry.best_rank), rank),
 	}
 	return _write({"version": VERSION, "wings": wings}, status)
 
@@ -139,7 +154,7 @@ func _read_file(file_path: String) -> Dictionary:
 	var version: Variant = parsed.get("version", null)
 	if not _is_integral(version):
 		return {"status": Status.CORRUPT, "wings": {}}
-	if int(version) != VERSION and int(version) != LEGACY_VERSION:
+	if int(version) not in [LEGACY_VERSION, LADDER_VERSION, VERSION]:
 		return {"status": Status.UNSUPPORTED if int(version) > VERSION else Status.CORRUPT, "wings": {}}
 	var legacy := int(version) == LEGACY_VERSION
 	var wings: Variant = parsed.get("wings", null)
@@ -148,13 +163,15 @@ func _read_file(file_path: String) -> Dictionary:
 	var clean := {}
 	for key: Variant in wings:
 		var entry: Variant = wings[key]
-		if not (_is_valid_legacy_entry(key, entry) if legacy else _is_valid_entry(key, entry)):
+		var valid := _is_valid_legacy_entry(key, entry) if legacy else _is_valid_v2_entry(key, entry) if int(version) == LADDER_VERSION else _is_valid_entry(key, entry)
+		if not valid:
 			return {"status": Status.CORRUPT, "wings": {}}
 		clean[key] = {
 			"ever_won": entry.ever_won,
 			"best_stars": null if entry.best_stars == null else int(entry.best_stars),
 			"best_day": int(entry.best_day),
 			"annex": false if legacy else bool(entry.annex),
+			"best_rank": int(entry.best_rank) if int(version) == VERSION else 0,
 		}
 	return {"status": Status.VALID, "wings": clean}
 
@@ -173,12 +190,26 @@ static func _is_valid_legacy_entry(key: Variant, entry: Variant) -> bool:
 
 
 # Version 2: "SS-XXXX" keys (SS = sublevel 03..07), 4 fields, best_day 1..999, annex only on a win.
-static func _is_valid_entry(key: Variant, entry: Variant) -> bool:
+static func _is_valid_v2_entry(key: Variant, entry: Variant) -> bool:
 	if not entry is Dictionary or (entry as Dictionary).size() != 4 or not _is_valid_key(key, false):
 		return false
 	if typeof(entry.get("annex", null)) != TYPE_BOOL or (bool(entry.annex) and not bool(entry.get("ever_won", false))):
 		return false
 	return _is_valid_fields(entry, MAX_DAY)
+
+
+# Version 3 adds exactly one integral rank, positive only after a win.
+static func _is_valid_entry(key: Variant, entry: Variant) -> bool:
+	if not entry is Dictionary or (entry as Dictionary).size() != 5:
+		return false
+	var rank: Variant = entry.get("best_rank", null)
+	if not _is_integral(rank) or int(rank) < 0 or int(rank) > MAX_DAY:
+		return false
+	if int(rank) > 0 and not bool(entry.get("ever_won", false)):
+		return false
+	var ladder_entry: Dictionary = entry.duplicate()
+	ladder_entry.erase("best_rank")
+	return _is_valid_v2_entry(key, ladder_entry)
 
 
 static func _is_valid_key(key: Variant, legacy: bool) -> bool:

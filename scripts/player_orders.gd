@@ -191,6 +191,7 @@ var briefing_sublevel_label: Label
 var briefing_deeper_button: Button
 var briefing_shallower_button: Button
 var briefing_record_label: Label
+var _charter_briefing_fit_queued := false
 # Meta perks P2: the perk row under the sublevel stepper (hidden until a perk is unlocked).
 var briefing_perk_row: HBoxContainer
 var briefing_perk_label: Label
@@ -1030,6 +1031,7 @@ func _build_briefing() -> void:
 	var shell := VBoxContainer.new()
 	shell.add_theme_constant_override("separation", 10)
 	shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shell.minimum_size_changed.connect(_queue_fit_charter_briefing)
 	margin.add_child(shell)
 	briefing_returning_title = Label.new()
 	briefing_returning_title.name = "ReturningTitle"
@@ -4955,7 +4957,10 @@ func _set_hud_dimmed(dimmed: bool) -> void:
 # card is centred and hugs its content: no 440 px floor (and no 180 px checklist) while collapsed,
 # the 440 px floor again once BRIEFING ▸ expands it.
 func _apply_briefing_panel_size(returning: bool, collapsed: bool) -> void:
-	if returning:
+	var charter_record := briefing_record_label.visible and briefing_record_label.autowrap_mode != TextServer.AUTOWRAP_OFF
+	if not charter_record:
+		briefing_checklist_scroll.custom_minimum_size.y = 180.0
+	if returning or charter_record:
 		briefing_panel.custom_minimum_size = Vector2(BRIEFING_FULL_SIZE.x, 0.0 if collapsed else BRIEFING_FULL_SIZE.y)
 		briefing_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 		briefing_panel.offset_top = 0.0
@@ -4965,6 +4970,33 @@ func _apply_briefing_panel_size(returning: bool, collapsed: bool) -> void:
 		briefing_panel.grow_vertical = Control.GROW_DIRECTION_END
 		briefing_panel.offset_top = -BRIEFING_FULL_SIZE.y / 2.0
 		briefing_panel.offset_bottom = BRIEFING_FULL_SIZE.y / 2.0
+	_queue_fit_charter_briefing()
+
+
+func _queue_fit_charter_briefing() -> void:
+	if _charter_briefing_fit_queued or briefing_record_label == null or not briefing_record_label.visible or briefing_record_label.autowrap_mode == TextServer.AUTOWRAP_OFF:
+		return
+	_charter_briefing_fit_queued = true
+	_fit_charter_briefing.call_deferred()
+
+
+func _fit_charter_briefing() -> void:
+	_charter_briefing_fit_queued = false
+	if not briefing_record_label.visible or briefing_record_label.autowrap_mode == TextServer.AUTOWRAP_OFF:
+		return
+	# Rank, Best and charter share the existing label. Once wrapping has settled, reserve their
+	# actual height and let the existing scrolling checklist use the space left on the screen.
+	var available := get_viewport().get_visible_rect().size.y - 2.0 * WORK_BOARD_SCREEN_PAD
+	var minimum := briefing_panel.get_combined_minimum_size().y
+	var checklist_height := briefing_checklist_scroll.custom_minimum_size.y
+	var fitted := floorf(clampf(checklist_height + available - minimum, 36.0, 180.0))
+	if absf(fitted - checklist_height) > 0.5:
+		briefing_checklist_scroll.custom_minimum_size.y = fitted
+	# A smaller minimum alone does not shrink a Control that has already grown. Reset its
+	# centered bounds too; a changed content minimum queues one more fit, which then stabilizes.
+	var height := briefing_panel.get_combined_minimum_size().y
+	briefing_panel.offset_top = -height * 0.5
+	briefing_panel.offset_bottom = height * 0.5
 
 
 func is_briefing_collapsed() -> bool:
@@ -5265,7 +5297,7 @@ func away_summary(report: Dictionary) -> Array:
 			if not recruited.is_empty():
 				lines.append([VaultAway.deep_wing_line(recruited), "reward"])
 			if not contracted.is_empty():
-				lines.append([VaultAway.contracts_line(contracted), "reward"])
+				lines.append([VaultAway.contracts_line(contracted, game.charter_marks), "reward"])
 			if earned > 0:
 				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
 			if fabricated > 0 or fitted > 0:
@@ -5301,7 +5333,7 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
 		var contracts: Array = report.get("contracts", [])
 		if not contracts.is_empty():
-			lines.append([VaultAway.contracts_line(contracts), "reward"])
+			lines.append([VaultAway.contracts_line(contracts, game.charter_marks), "reward"])
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
@@ -5893,6 +5925,9 @@ func _refresh_sublevel_stepper() -> void:
 	briefing_deeper_button.disabled = level <= deepest
 	briefing_shallower_button.disabled = level >= WingRecords.BASE_SUBLEVEL
 	briefing_record_label.text = briefing_record_text()
+	# Preserve the old record-only geometry; rank and charter text share this existing label.
+	var charter_record := briefing_record_label.text.contains(" · RANK ") or briefing_record_label.text.contains("CHARTER ")
+	briefing_record_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if charter_record else TextServer.AUTOWRAP_OFF
 	briefing_record_label.visible = _briefing_is_opening and not briefing_record_label.text.is_empty()
 	_refresh_perk_row()
 
@@ -5950,10 +5985,15 @@ func briefing_record_text() -> String:
 		parts.append("FURTHEST DAY %d" % int(record.best_day))
 		if bool(record.annex):
 			parts.append("ANNEX")
+		if int(record.get("best_rank", 0)) > 0:
+			parts.append("RANK %d" % int(record.best_rank))
 		lines.append(" · ".join(parts))
 	var best := best_line()
 	if not best.is_empty():
 		lines.append(best)
+	var stars := game.wing_records().charter_stars()
+	if stars > 0:
+		lines.append("CHARTER %s%s · +%d early Prime marks in Keep Running" % ["★".repeat(stars), "☆".repeat(WingRecords.CHARTER_MAX - stars), stars])
 	return "\n".join(lines)
 
 
@@ -7869,11 +7909,25 @@ func prime_works_title_text() -> String:
 		return PRIME_WORKS_TEXT.title_done
 	var marks := game.prime_marks_available()
 	if marks > 0:
-		return PRIME_WORKS_TEXT.title_mark if marks == 1 else PRIME_WORKS_TEXT.title_marks % marks
+		var title: String = PRIME_WORKS_TEXT.title_mark if marks == 1 else PRIME_WORKS_TEXT.title_marks % marks
+		if game.charter_marks > 0:
+			title += " · +%d charter" % game.charter_marks
+		return title
 	for rank: int in VaultGame.PRIME_MARK_RANKS:
 		if rank > game.contracts_done:
 			return PRIME_WORKS_TEXT.title_next % rank
 	return PRIME_WORKS_TEXT.title_finish % VaultGame.PRIME_COMPLETE_RANK
+
+
+func prime_works_footer_text() -> String:
+	var stars := game.wing_records().charter_stars() if game.records_enabled() else 0
+	# No charter history keeps the original charter-0 copy.
+	if stars == 0 and game.charter_marks == 0:
+		return PRIME_WORKS_TEXT.footer
+	var text := "CHARTER %d/3 · Take a wing to rank 13 to add a star." % stars if stars < WingRecords.CHARTER_MAX else "CHARTER 3/3 · every Keep Running starts with +3 marks."
+	if game.charter_marks > 0:
+		text = "This run: +%d marks. " % game.charter_marks + text
+	return text
 
 
 # The three track lines of the modal, live (also read by tests).
@@ -8015,6 +8069,7 @@ func _refresh_prime_works_board() -> void:
 	if prime_works_overlay == null or not prime_works_overlay.visible:
 		return
 	prime_works_title.text = prime_works_title_text()
+	prime_works_footer.text = prime_works_footer_text()
 	var marks := game.prime_marks_available()
 	for track: String in prime_works_rows:
 		var entry: Dictionary = prime_works_rows[track]

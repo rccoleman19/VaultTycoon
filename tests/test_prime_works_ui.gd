@@ -574,7 +574,7 @@ func _test_welcome_status() -> void:
 	var ten := _ten()
 	ten.contracts_done = 12
 	_finish_current(ten)
-	_assert_equal(ten.status_message, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00", "fixture: the rank-13 status")
+	_assert_equal(ten.status_message, "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00 · CHARTER STAR", "fixture: the rank-13 status")
 	ten.set_tool("select")
 	ten.status_message = "CONTRACT 13 DONE · rank 13 VAULT PRIME ★9 · payday +10 mood · QUICK TURN 3:00"
 	ten.status_message_left = 10.0

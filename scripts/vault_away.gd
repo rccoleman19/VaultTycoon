@@ -159,17 +159,17 @@ static func deep_wing_line(recruits: Array) -> String:
 
 
 # "Contracts done · 3, 4 · rank 4 DEEP HUB": the numbers finished while away and the rank reached.
-static func contracts_line(contracts: Array) -> String:
+static func contracts_line(contracts: Array, charter := 0) -> String:
 	var numbers: Array[String] = []
 	for number: Variant in contracts:
 		numbers.append(str(int(number)))
 	var rank := int(contracts[-1])
 	var line := "Contracts done · %s · rank %d %s" % [", ".join(numbers), rank, VaultGame.contract_title(rank)]
-	# PRIME WORKS: contract n ends at rank n, so count the mark ranks in the list (never from the last rank).
+	# Count only marks earned by these completions, including the first charter grant and the ceiling.
 	var marks := 0
 	for number: Variant in contracts:
-		if int(number) in VaultGame.PRIME_MARK_RANKS:
-			marks += 1
+		var completed := int(number)
+		marks += VaultGame.prime_marks_entitled_for(completed, charter) - VaultGame.prime_marks_entitled_for(completed - 1, charter)
 	if marks > 0:
 		line += " · +%d Prime mark%s" % [marks, "" if marks == 1 else "s"]
 	return line
