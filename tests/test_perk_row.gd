@@ -113,7 +113,7 @@ func _test_focus() -> void:
 		return
 	game.new_game(true, 0x0777)
 	var orders := game.player_orders
-	_assert_equal(orders._briefing_focus_controls(true), [orders.briefing_begin_button, orders.briefing_deeper_button, orders.briefing_perk_next_button, orders.briefing_load_button], "ring: BEGIN, sublevel ◀, perk ▶, LOAD")
+	_assert_equal(orders._briefing_focus_controls(true), [orders.briefing_begin_button, orders.briefing_deeper_button, orders.briefing_perk_next_button, orders.briefing_load_button, orders.briefing_wings_button], "ring: BEGIN, sublevel ◀, perk ▶, LOAD, WINGS ▸")
 	_assert_equal(_focus(game), orders.briefing_begin_button, "BEGIN SHIFT keeps first focus")
 	_key(game, KEY_TAB)
 	_key(game, KEY_TAB)
@@ -121,7 +121,7 @@ func _test_focus() -> void:
 	_key(game, KEY_ENTER)
 	_assert_equal(game.wing_perk, "provisioning", "Enter on perk ▶ equips PROVISIONING")
 	_assert_equal(_focus(game), orders.briefing_perk_prev_button, "▶ is now disabled, so focus moves to perk ◀")
-	_assert_equal(orders._briefing_focus_controls(true), [orders.briefing_begin_button, orders.briefing_deeper_button, orders.briefing_perk_prev_button, orders.briefing_load_button], "the ring is rebuilt")
+	_assert_equal(orders._briefing_focus_controls(true), [orders.briefing_begin_button, orders.briefing_deeper_button, orders.briefing_perk_prev_button, orders.briefing_load_button, orders.briefing_wings_button], "the ring is rebuilt")
 	_key(game, KEY_TAB)
 	_assert_equal(_focus(game), orders.briefing_load_button, "Tab from perk ◀ reaches LOAD")
 	_key(game, KEY_TAB, true)

@@ -721,6 +721,24 @@ func best_enabled() -> bool:
 	return loop == null or loop.get_script() == null or ProjectSettings.globalize_path(wing_best().path) != ProjectSettings.globalize_path(WingBest.DEFAULT_PATH)
 
 
+# WING LEDGER: the catalog's own gate. Real LAUNCH boots seed 0, which records_enabled() rejects, so
+# this is _records_enabled_for()'s path/test-isolation rule without the seed check. Read-only.
+func ledger_enabled() -> bool:
+	if records_path != "":
+		return true
+	var loop := Engine.get_main_loop()
+	return loop != null and loop.get_script() == null
+
+
+# best_enabled()'s isolation rule on the ledger gate: a scripted run that injected only a root-level
+# records path never reads the real wing_best.json.
+func ledger_best_enabled() -> bool:
+	if not ledger_enabled():
+		return false
+	var loop := Engine.get_main_loop()
+	return loop == null or loop.get_script() == null or ProjectSettings.globalize_path(wing_best().path) != ProjectSettings.globalize_path(WingBest.DEFAULT_PATH)
+
+
 func new_game(show_tutorial := false, start_seed := LEGACY_WING_SEED, start_sublevel := WingRecords.BASE_SUBLEVEL) -> void:
 	if away_active():
 		return
@@ -2695,7 +2713,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if player_orders != null and player_orders.is_briefing_open():
 		# ESC on "Start a new shift?" is Cancel; it never closes the launch briefing itself.
-		if player_orders.is_new_shift_confirm_open() and event.is_action_pressed("cancel_order"):
+		# ESC on WING LEDGER closes the ledger only; the briefing under it stays open.
+		if player_orders.is_wing_ledger_open() and event.is_action_pressed("cancel_order"):
+			player_orders.show_wing_ledger(false)
+		elif player_orders.is_new_shift_confirm_open() and event.is_action_pressed("cancel_order"):
 			player_orders.cancel_new_shift()
 		elif player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
 			player_orders.show_briefing(false)
@@ -3299,6 +3320,10 @@ func _finish_loss() -> void:
 func _record_finish(won: bool) -> void:
 	finish_record = {}
 	finish_best = {}
+	# A terminal finish inside an away replay is always rolled back (_finish_away_catchup), so it
+	# publishes nothing: no FURTHEST DAY, no Best.
+	if _away_running:
+		return
 	if not records_enabled():
 		return
 	var store := wing_records()

@@ -199,6 +199,36 @@ var briefing_perk_label: Label
 var briefing_perk_prev_button: Button
 var briefing_perk_next_button: Button
 var _briefing_is_opening := false
+# WING LEDGER (slice 11): WINGS ▸ in the briefing's button row opens a read-only modal of recorded wings.
+const WINGS_BUTTON_TEXT := "WINGS ▸"
+const WINGS_BUTTON_SHORT_TEXT := "WINGS"
+# The briefing card's 18 px margins and 3 px border on each side: 560 px leaves 518 px for the row.
+const BRIEFING_ROW_INSET := 42.0
+const LEDGER_TITLE := "WING LEDGER"
+const LEDGER_SELECT_HINT := "SELECT puts the wing in the briefing. Nothing starts until you begin."
+const LEDGER_PAGE_ROWS := 8
+const LEDGER_WIDTH := 640.0
+const LEDGER_BORDER := 3
+const LEDGER_ROW_FONT_SIZE := 15
+const LEDGER_SELECT_WIDTH := 96.0
+const LEDGER_ROW_SEPARATION := 8
+var briefing_wings_button: Button
+var wing_ledger_overlay: Control
+var wing_ledger_panel: PanelContainer
+var wing_ledger_header: Label
+# One {"row", "label", "button"} per slot; the slots are reused on every page.
+var wing_ledger_rows: Array[Dictionary] = []
+var wing_ledger_pager: HBoxContainer
+var wing_ledger_prev_button: Button
+var wing_ledger_page_label: Label
+var wing_ledger_next_button: Button
+var wing_ledger_footer: Label
+var wing_ledger_hint: Label
+var wing_ledger_close_button: Button
+var _wing_ledger_fit_queued := false
+# The one catalog read: {"usable", "wings": {key: record}, "best": {key: run}, "best_on"}; {} when hidden.
+var _ledger_snapshot: Dictionary = {}
+var _ledger_page := 0
 var help_button: Button
 var breach_warning_panel: PanelContainer
 var breach_resume_button: Button
@@ -1155,6 +1185,12 @@ func _build_briefing() -> void:
 	briefing_toggle_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	briefing_toggle_gap.visible = false
 	buttons.add_child(briefing_toggle_gap)
+	briefing_wings_button = Button.new()
+	briefing_wings_button.name = "WingsButton"
+	briefing_wings_button.text = WINGS_BUTTON_TEXT
+	briefing_wings_button.visible = false
+	briefing_wings_button.pressed.connect(show_wing_ledger.bind(true))
+	buttons.add_child(briefing_wings_button)
 	briefing_load_button = Button.new()
 	briefing_load_button.text = "LOAD"
 	briefing_load_button.pressed.connect(func() -> void: game.load_game())
@@ -1177,6 +1213,7 @@ func _build_briefing() -> void:
 	_style_primary_button(briefing_continue_button)
 	buttons.add_child(briefing_continue_button)
 	_build_new_shift_confirm()
+	_build_wing_ledger()
 
 
 # The main door: a gold-edged fill so CONTINUE reads as primary next to the plain NEW SHIFT and LOAD.
@@ -4841,6 +4878,9 @@ func show_briefing(visible: bool, opening := false) -> void:
 
 func _briefing_focus_controls(opening: bool) -> Array[Control]:
 	var controls: Array[Control] = []
+	# The ledger is modal: only its enabled controls, never the briefing underneath.
+	if is_wing_ledger_open():
+		return _wing_ledger_focus_controls()
 	if is_new_shift_confirm_open():
 		controls.append(briefing_confirm_cancel_button)
 		controls.append(briefing_confirm_ok_button)
@@ -4865,6 +4905,8 @@ func _briefing_focus_controls(opening: bool) -> Array[Control]:
 				controls.append(button)
 	if briefing_load_button != null and briefing_load_button.visible and not briefing_load_button.disabled:
 		controls.append(briefing_load_button)
+	if briefing_wings_button != null and briefing_wings_button.visible:
+		controls.append(briefing_wings_button)
 	return controls
 
 
@@ -4941,6 +4983,7 @@ func _refresh_briefing_presentation() -> void:
 	briefing_returning_note.text = RETURNING_NOTE if returning else ""
 	_set_hud_dimmed(returning)
 	_apply_briefing_panel_size(returning, collapsed)
+	_refresh_wings_button()
 
 
 # Fades the top bar and right rail while the returning card is up; restored by the same refresh the
@@ -5118,6 +5161,424 @@ func cancel_new_shift() -> void:
 func _confirm_new_shift() -> void:
 	_close_new_shift_confirm()
 	game.begin_shift()
+
+
+# WING LEDGER (slice 11): every recorded wing in one read-only list, opened from the opening
+# briefing. One snapshot (records once, wing_best at most once) feeds the button, rows, sort, pages,
+# header and unlock checks; nothing here writes. SELECT re-rolls the briefing's wing like the steppers.
+func _ledger_may_show() -> bool:
+	return (
+		briefing_overlay != null
+		and briefing_overlay.visible
+		and _briefing_is_opening
+		and game != null
+		and not game.away_active()
+		and game.ledger_enabled()
+	)
+
+
+func _read_ledger_snapshot() -> Dictionary:
+	var records := game.wing_records().read()
+	var status := int(records.status)
+	var wings: Dictionary = records.wings
+	# RECOVERED (a valid .bak) is usable; MISSING, CORRUPT and UNSUPPORTED show nothing.
+	var usable := (status == WingRecords.Status.VALID or status == WingRecords.Status.RECOVERED) and not wings.is_empty()
+	var best_on := usable and game.ledger_best_enabled()
+	var best: Dictionary = game.wing_best().read().wings if best_on else {}
+	return {"usable": usable, "wings": wings if usable else {}, "best": best, "best_on": best_on}
+
+
+func _refresh_wings_button() -> void:
+	if briefing_wings_button == null:
+		return
+	_ledger_snapshot = _read_ledger_snapshot() if _ledger_may_show() else {}
+	var shown := bool(_ledger_snapshot.get("usable", false))
+	briefing_wings_button.visible = shown
+	if not shown and wing_ledger_overlay != null:
+		wing_ledger_overlay.visible = false
+	_fit_wings_button()
+
+
+# The worst rows (returning: BRIEFING ▸, gap, WINGS ▸, NEW SHIFT, CONTINUE) stay one row inside the
+# 560 px card; if a row ever did not, only this label shortens.
+func _fit_wings_button() -> void:
+	briefing_wings_button.text = WINGS_BUTTON_TEXT
+	if briefing_wings_button.visible and briefing_button_row_width() > BRIEFING_FULL_SIZE.x - BRIEFING_ROW_INSET:
+		briefing_wings_button.text = WINGS_BUTTON_SHORT_TEXT
+
+
+func briefing_button_row_width() -> float:
+	var row := briefing_wings_button.get_parent() as HBoxContainer
+	var width := 0.0
+	var shown := 0
+	for child: Node in row.get_children():
+		if child is Control and (child as Control).visible:
+			width += (child as Control).get_combined_minimum_size().x
+			shown += 1
+	return width + float(maxi(0, shown - 1) * row.get_theme_constant("separation"))
+
+
+func ledger_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var wings: Dictionary = _ledger_snapshot.get("wings", {})
+	for key: String in wings:
+		entries.append({"key": key, "seed": key.substr(3).hex_to_int(), "sublevel": int(key.substr(0, 2)), "record": wings[key]})
+	entries.sort_custom(ledger_sorts_before)
+	return entries
+
+
+# best_rank desc, ever_won desc, best_stars desc (no grade last), best_day desc, key asc: total, so stable.
+static func ledger_sorts_before(a: Dictionary, b: Dictionary) -> bool:
+	var ra: Dictionary = a.record
+	var rb: Dictionary = b.record
+	if int(ra.best_rank) != int(rb.best_rank):
+		return int(ra.best_rank) > int(rb.best_rank)
+	if bool(ra.ever_won) != bool(rb.ever_won):
+		return bool(ra.ever_won)
+	var sa := -1 if ra.best_stars == null else int(ra.best_stars)
+	var sb := -1 if rb.best_stars == null else int(rb.best_stars)
+	if sa != sb:
+		return sa > sb
+	if int(ra.best_day) != int(rb.best_day):
+		return int(ra.best_day) > int(rb.best_day)
+	return String(a.key) < String(b.key)
+
+
+# WingRecords.unlocked_sublevel()'s rule over the snapshot: a win on N opens N-1, never below 03.
+static func ledger_unlocked_sublevel(wings: Dictionary) -> int:
+	var deepest := WingRecords.BASE_SUBLEVEL
+	for key: String in wings:
+		if bool(wings[key].ever_won):
+			deepest = mini(deepest, maxi(WingRecords.DEEPEST_SUBLEVEL, int(key.substr(0, 2)) - 1))
+	return deepest
+
+
+static func ledger_charter_stars(wings: Dictionary) -> int:
+	var stars := 0
+	for key: String in wings:
+		if int(wings[key].best_rank) >= VaultGame.PRIME_COMPLETE_RANK:
+			stars += 1
+	return mini(stars, WingRecords.CHARTER_MAX)
+
+
+static func ledger_page_count(wing_count: int) -> int:
+	return maxi(1, (wing_count + LEDGER_PAGE_ROWS - 1) / LEDGER_PAGE_ROWS)
+
+
+static func ledger_grade(stars: Variant) -> String:
+	if stars == null:
+		return "—"
+	return "★".repeat(int(stars)) + "☆".repeat(3 - int(stars))
+
+
+# The trailing best of a wing_best entry: "WIN 4 alive" or "DAY 12 · 14:30".
+static func ledger_best_text(run: Dictionary) -> String:
+	if bool(run.won):
+		return "WIN %d alive" % (run.survivors as Array).size()
+	return "DAY %d · %s" % [int(run.day), best_clock(float(run.elapsed))]
+
+
+# Stored elapsed includes every day, including Keep Running. Match DayCycle's clock math.
+static func best_clock(elapsed: float) -> String:
+	var fraction := fmod(elapsed, DayCycle.SECONDS_PER_DAY) / DayCycle.SECONDS_PER_DAY
+	var hours := floori(fraction * 24.0)
+	var minutes := floori(fmod(fraction * 24.0, 1.0) * 60.0)
+	return "%02d:%02d" % [hours, minutes]
+
+
+func ledger_header_text() -> String:
+	var wings: Dictionary = _ledger_snapshot.get("wings", {})
+	var won := 0
+	for key: String in wings:
+		if bool(wings[key].ever_won):
+			won += 1
+	var stars := ledger_charter_stars(wings)
+	return "%d wings · %d won · deepest %02d · CHARTER %s" % [wings.size(), won, ledger_unlocked_sublevel(wings), "★".repeat(stars) + "☆".repeat(WingRecords.CHARTER_MAX - stars)]
+
+
+func ledger_footer_text() -> String:
+	var stars := ledger_charter_stars(_ledger_snapshot.get("wings", {}))
+	if stars >= WingRecords.CHARTER_MAX:
+		return "CHARTER 3/3 · every Keep Running starts with +3 marks."
+	return "CHARTER %d/3 · A wing without ★ CHARTER that reaches rank 13 adds the next star." % stars
+
+
+func ledger_row_text(entry: Dictionary, on_deck: bool, with_best := true) -> String:
+	var record: Dictionary = entry.record
+	var parts: Array[String] = [entry.key, ledger_grade(record.best_stars), "DAY %d" % int(record.best_day)]
+	var rank := int(record.best_rank)
+	if rank > 0:
+		parts.append("RANK %d" % rank)
+	if rank >= VaultGame.PRIME_COMPLETE_RANK:
+		parts.append("★ CHARTER")
+	if bool(record.annex):
+		parts.append("ANNEX")
+	var best: Dictionary = _ledger_snapshot.get("best", {})
+	if with_best and bool(_ledger_snapshot.get("best_on", false)) and best.has(entry.key):
+		parts.append(ledger_best_text(best[entry.key]))
+	if on_deck:
+		parts.append("ON DECK")
+	return " · ".join(parts)
+
+
+func ledger_row_text_width() -> float:
+	return LEDGER_WIDTH - 2.0 * (WORK_BOARD_MARGIN + LEDGER_BORDER) - LEDGER_SELECT_WIDTH - LEDGER_ROW_SEPARATION
+
+
+# One line per row: when a row would overflow, only its best segment drops.
+func _fitted_ledger_row_text(label: Label, entry: Dictionary, on_deck: bool) -> String:
+	var text := ledger_row_text(entry, on_deck)
+	var font := label.get_theme_font("font")
+	var size := label.get_theme_font_size("font_size")
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > ledger_row_text_width():
+		text = ledger_row_text(entry, on_deck, false)
+	return text
+
+
+func _build_wing_ledger() -> void:
+	wing_ledger_overlay = Control.new()
+	wing_ledger_overlay.name = "WingLedgerOverlay"
+	wing_ledger_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wing_ledger_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	wing_ledger_overlay.visible = false
+	briefing_overlay.add_child(wing_ledger_overlay)
+	var scrim := ColorRect.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.025, 0.045, 0.055, 0.72)
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	wing_ledger_overlay.add_child(scrim)
+	wing_ledger_panel = PanelContainer.new()
+	wing_ledger_panel.name = "WingLedgerPanel"
+	wing_ledger_panel.set_anchors_preset(Control.PRESET_CENTER)
+	wing_ledger_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	wing_ledger_panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), LEDGER_BORDER))
+	wing_ledger_overlay.add_child(wing_ledger_panel)
+	var margin := MarginContainer.new()
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, WORK_BOARD_MARGIN)
+	wing_ledger_panel.add_child(margin)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 6)
+	content.minimum_size_changed.connect(_queue_fit_wing_ledger_panel)
+	margin.add_child(content)
+	var title := Label.new()
+	title.name = "WingLedgerTitle"
+	title.text = LEDGER_TITLE
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color("efc56b"))
+	content.add_child(title)
+	wing_ledger_header = Label.new()
+	wing_ledger_header.name = "WingLedgerHeader"
+	wing_ledger_header.add_theme_font_size_override("font_size", 16)
+	wing_ledger_header.add_theme_color_override("font_color", Color("75d4b4"))
+	content.add_child(wing_ledger_header)
+	for index in LEDGER_PAGE_ROWS:
+		var row := HBoxContainer.new()
+		row.name = "WingLedgerRow%d" % (index + 1)
+		row.add_theme_constant_override("separation", LEDGER_ROW_SEPARATION)
+		row.custom_minimum_size.y = 32
+		content.add_child(row)
+		var label := Label.new()
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		label.clip_text = true
+		label.add_theme_font_size_override("font_size", LEDGER_ROW_FONT_SIZE)
+		row.add_child(label)
+		var button := Button.new()
+		button.name = "Select"
+		button.text = "SELECT"
+		button.custom_minimum_size = Vector2(LEDGER_SELECT_WIDTH, 30)
+		button.add_theme_font_size_override("font_size", 14)
+		row.add_child(button)
+		wing_ledger_rows.append({"row": row, "label": label, "button": button})
+	wing_ledger_pager = HBoxContainer.new()
+	wing_ledger_pager.name = "WingLedgerPager"
+	wing_ledger_pager.alignment = BoxContainer.ALIGNMENT_CENTER
+	wing_ledger_pager.add_theme_constant_override("separation", 8)
+	content.add_child(wing_ledger_pager)
+	wing_ledger_prev_button = Button.new()
+	wing_ledger_prev_button.text = "◀"
+	wing_ledger_prev_button.tooltip_text = "Previous page"
+	wing_ledger_prev_button.pressed.connect(step_ledger_page.bind(-1))
+	wing_ledger_pager.add_child(wing_ledger_prev_button)
+	wing_ledger_page_label = Label.new()
+	wing_ledger_page_label.add_theme_color_override("font_color", Color("efc56b"))
+	wing_ledger_pager.add_child(wing_ledger_page_label)
+	wing_ledger_next_button = Button.new()
+	wing_ledger_next_button.text = "▶"
+	wing_ledger_next_button.tooltip_text = "Next page"
+	wing_ledger_next_button.pressed.connect(step_ledger_page.bind(1))
+	wing_ledger_pager.add_child(wing_ledger_next_button)
+	wing_ledger_footer = Label.new()
+	wing_ledger_footer.name = "WingLedgerFooter"
+	wing_ledger_footer.add_theme_font_size_override("font_size", 14)
+	wing_ledger_footer.add_theme_color_override("font_color", Color("efc56b"))
+	content.add_child(wing_ledger_footer)
+	wing_ledger_hint = Label.new()
+	wing_ledger_hint.name = "WingLedgerHint"
+	wing_ledger_hint.text = LEDGER_SELECT_HINT
+	wing_ledger_hint.add_theme_font_size_override("font_size", 14)
+	wing_ledger_hint.add_theme_color_override("font_color", Color("8faeb7"))
+	content.add_child(wing_ledger_hint)
+	wing_ledger_close_button = Button.new()
+	wing_ledger_close_button.name = "CloseWingLedger"
+	wing_ledger_close_button.text = "CLOSE [ESC]"
+	wing_ledger_close_button.custom_minimum_size = Vector2(142, 34)
+	wing_ledger_close_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	wing_ledger_close_button.pressed.connect(show_wing_ledger.bind(false))
+	content.add_child(wing_ledger_close_button)
+
+
+func _queue_fit_wing_ledger_panel() -> void:
+	if _wing_ledger_fit_queued:
+		return
+	_wing_ledger_fit_queued = true
+	_fit_wing_ledger_panel.call_deferred()
+
+
+# The Prime Works fit: width fixed, height = the settled content minimum, centred, top kept on screen.
+func _fit_wing_ledger_panel() -> void:
+	_wing_ledger_fit_queued = false
+	if wing_ledger_panel == null:
+		return
+	var minimum := wing_ledger_panel.get_combined_minimum_size()
+	var height := minimum.y
+	var width := maxf(LEDGER_WIDTH, minimum.x)
+	var half_screen := get_viewport().get_visible_rect().size.y * 0.5 if is_inside_tree() else 360.0
+	var top := maxf(-height * 0.5, WORK_BOARD_SCREEN_PAD - half_screen)
+	wing_ledger_panel.offset_left = -width * 0.5
+	wing_ledger_panel.offset_right = width * 0.5
+	wing_ledger_panel.offset_top = top
+	wing_ledger_panel.offset_bottom = top + height
+
+
+func is_wing_ledger_open() -> bool:
+	return wing_ledger_overlay != null and wing_ledger_overlay.visible
+
+
+func show_wing_ledger(visible: bool) -> void:
+	if wing_ledger_overlay == null:
+		return
+	if not visible:
+		if not is_wing_ledger_open():
+			return
+		wing_ledger_overlay.visible = false
+		_configure_briefing_focus(_briefing_is_opening)
+		if briefing_wings_button.visible:
+			briefing_wings_button.grab_focus()
+		else:
+			_focus_first_briefing_control(_briefing_is_opening)
+		return
+	if is_wing_ledger_open() or is_new_shift_confirm_open() or not _ledger_may_show():
+		return
+	_ledger_snapshot = _read_ledger_snapshot()
+	if not bool(_ledger_snapshot.usable):
+		briefing_wings_button.visible = false
+		_focus_first_briefing_control(_briefing_is_opening)
+		return
+	_ledger_page = 0
+	wing_ledger_overlay.visible = true
+	_render_wing_ledger()
+	var controls := _wing_ledger_focus_controls()
+	if not controls.is_empty():
+		controls[0].grab_focus()
+
+
+func ledger_page() -> int:
+	return _ledger_page
+
+
+func step_ledger_page(direction: int) -> void:
+	if not is_wing_ledger_open():
+		return
+	var pages := ledger_page_count((_ledger_snapshot.wings as Dictionary).size())
+	var page := clampi(_ledger_page + direction, 0, pages - 1)
+	if page == _ledger_page:
+		return
+	var arrows := [wing_ledger_prev_button, wing_ledger_next_button]
+	if direction > 0:
+		arrows.reverse()
+	var keep_focus := get_viewport().gui_get_focus_owner() in arrows
+	_ledger_page = page
+	_render_wing_ledger()
+	# As on the steppers: focus stays on the arrow used, or moves to the other at an endpoint.
+	if keep_focus:
+		for button: Button in arrows:
+			if not button.disabled:
+				button.grab_focus()
+				break
+
+
+func _render_wing_ledger() -> void:
+	var entries := ledger_entries()
+	var pages := ledger_page_count(entries.size())
+	_ledger_page = clampi(_ledger_page, 0, pages - 1)
+	wing_ledger_header.text = ledger_header_text()
+	var unlocked := ledger_unlocked_sublevel(_ledger_snapshot.get("wings", {}))
+	for slot_index in LEDGER_PAGE_ROWS:
+		var slot: Dictionary = wing_ledger_rows[slot_index]
+		var button := slot.button as Button
+		var index := _ledger_page * LEDGER_PAGE_ROWS + slot_index
+		var shown := index < entries.size()
+		(slot.row as Control).visible = shown
+		# Rebound on every page: no row keeps a callback to an earlier page's wing.
+		for connection: Dictionary in button.pressed.get_connections():
+			button.pressed.disconnect(connection.callable)
+		if not shown:
+			button.disabled = true
+			continue
+		var entry := entries[index]
+		var on_deck: bool = entry.seed == game.wing_seed and entry.sublevel == game.sublevel
+		(slot.label as Label).text = _fitted_ledger_row_text(slot.label, entry, on_deck)
+		button.disabled = on_deck or int(entry.sublevel) < unlocked
+		button.pressed.connect(_select_ledger_wing.bind(String(entry.key)))
+	wing_ledger_pager.visible = entries.size() > LEDGER_PAGE_ROWS
+	wing_ledger_page_label.text = "PAGE %d/%d" % [_ledger_page + 1, pages]
+	wing_ledger_prev_button.disabled = _ledger_page <= 0
+	wing_ledger_next_button.disabled = _ledger_page >= pages - 1
+	wing_ledger_footer.text = ledger_footer_text()
+	_configure_briefing_focus(true)
+	var controls := _wing_ledger_focus_controls()
+	var focus_owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	if focus_owner != null and not focus_owner in controls and not controls.is_empty():
+		controls[0].grab_focus()
+	_fit_wing_ledger_panel()
+
+
+func _wing_ledger_focus_controls() -> Array[Control]:
+	var controls: Array[Control] = []
+	for slot: Dictionary in wing_ledger_rows:
+		var button := slot.button as Button
+		if (slot.row as Control).visible and not button.disabled:
+			controls.append(button)
+	if wing_ledger_pager.visible:
+		for button: Button in [wing_ledger_prev_button, wing_ledger_next_button]:
+			if not button.disabled:
+				controls.append(button)
+	controls.append(wing_ledger_close_button)
+	return controls
+
+
+# SELECT: the steppers' re-roll onto another recorded wing. The briefing stays open as an opening, so
+# its context, CONTINUE and the NEW SHIFT confirm survive; nothing begins, saves or checkpoints.
+func _select_ledger_wing(key: String) -> void:
+	if not is_wing_ledger_open() or not _briefing_is_opening:
+		return
+	var wings: Dictionary = _ledger_snapshot.get("wings", {})
+	var seed_value := key.substr(3).hex_to_int()
+	var level := int(key.substr(0, 2))
+	if not wings.has(key) or level < ledger_unlocked_sublevel(wings) or (seed_value == game.wing_seed and level == game.sublevel):
+		return
+	wing_ledger_overlay.visible = false
+	# The chosen wing's title, steppers and RECORD live in the expanded section of a returning card.
+	if is_continue_offered():
+		_briefing_expanded = true
+	game.new_game(true, seed_value, level)
+	_configure_briefing_focus(_briefing_is_opening)
+	if briefing_wings_button.visible:
+		briefing_wings_button.grab_focus()
+	else:
+		_focus_first_briefing_control(_briefing_is_opening)
 
 
 func open_help() -> void:
@@ -5786,11 +6247,7 @@ func best_line(finish := false) -> String:
 		return ""
 	var text := "Best: WIN"
 	if not best.won:
-		# Stored elapsed includes every day, including Keep Running. Match DayCycle's clock math.
-		var fraction := fmod(float(best.elapsed), DayCycle.SECONDS_PER_DAY) / DayCycle.SECONDS_PER_DAY
-		var hours := floori(fraction * 24.0)
-		var minutes := floori(fmod(fraction * 24.0, 1.0) * 60.0)
-		text = "Best: DAY %d · %02d:%02d" % [best.day, hours, minutes]
+		text = "Best: DAY %d · %s" % [best.day, best_clock(float(best.elapsed))]
 	text += " · %d survived" % best.survivors.size()
 	if fresh and bool(game.finish_best.new_best):
 		text += " · NEW BEST"
