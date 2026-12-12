@@ -4,6 +4,9 @@ const MIN_AWAY_SECONDS := 300
 const TIER1_SECONDS := 3600
 const TIER2_END := 10800
 const CAP_TICKS := 4800
+# After a clean full replay, real hours 3-12 pay the replay's measured Reclaimer income at this rate.
+const OVERTIME_END := 43200
+const OVERTIME_SIM_PER_HOUR := 240
 const SAVE_VERSION := 1
 const MAX_UNIX := 253402300799
 const DANGER_FOOD := 15.0
@@ -20,6 +23,22 @@ static func ticks_for(away_seconds: int) -> int:
 	var tier1 := mini(away_seconds, TIER1_SECONDS) * 10 / 9
 	var tier2 := maxi(0, mini(away_seconds, TIER2_END) - TIER1_SECONDS) / 9
 	return mini(CAP_TICKS, tier1 + tier2)
+
+
+# Sim-seconds of overtime credit for an absence: 0 up to 3 h, 240 per real hour after, 2160 from 12 h.
+@warning_ignore("integer_division")
+static func overtime_sim_seconds(away_seconds: int) -> int:
+	# Clamp before multiplying so even a very large absence stays bounded.
+	var clamped := clampi(away_seconds, TIER2_END, OVERTIME_END)
+	return (clamped - TIER2_END) * OVERTIME_SIM_PER_HOUR / 3600
+
+
+# "5h 0m", "<1m", or "9h 0m max" once the absence reaches the 12 h ceiling.
+static func overtime_label(report: Dictionary) -> String:
+	var seconds := int(report.get("overtime_seconds", 0))
+	if int(report.get("away_seconds", 0)) >= OVERTIME_END:
+		return format_away(seconds) + " max"
+	return "<1m" if seconds < 60 else format_away(seconds)
 
 
 static func is_eligible(keep_running: bool, ended: bool, outcome: String) -> bool:
@@ -103,6 +122,8 @@ static func empty_report() -> Dictionary:
 		"stop_name": "",
 		"stop_value": 0,
 		"rolled_back": false,
+		"overtime_seconds": 0,
+		"overtime_salvage": 0,
 	}
 
 
@@ -142,7 +163,9 @@ static func summary_lines(report: Dictionary) -> Array[String]:
 		# The specified sentence is 48 characters; keep both sentences intact.
 		_append_line(lines, "The crew held the vault steady.")
 		_append_line(lines, "Nothing changed.")
-	if bool(report.capped):
+	if int(report.get("overtime_salvage", 0)) > 0:
+		_append_line(lines, "Overtime %s · +%d salvage" % [overtime_label(report), int(report.overtime_salvage)])
+	elif bool(report.capped):
 		_append_line(lines, "The vault catches up for at most 3 h")
 	return lines
 

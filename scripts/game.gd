@@ -392,6 +392,9 @@ var _away_alive_before := 0
 var away_ticks_per_frame := 0
 var away_test_disable_guard := false
 var away_test_cap_override := 0
+# Transient: a test cap override at start never earns overtime; the latch lets one finish settle per replay.
+var _away_cap_overridden := false
+var _away_finish_armed := false
 
 
 func _ready() -> void:
@@ -500,6 +503,8 @@ func start_away_catchup(ticks: int, away_seconds := 0) -> bool:
 	_away_report.credited_ticks = mini(ticks, cap)
 	_away_report.capped = ticks >= VaultAway.CAP_TICKS or away_seconds > VaultAway.TIER2_END
 	_away_report.day_from = keep_running_day()
+	_away_cap_overridden = away_test_cap_override > 0
+	_away_finish_armed = true
 	_away_running = true
 	player_orders.show_prime_works(false)
 	user_paused = true
@@ -580,6 +585,10 @@ func _on_away_milestone_claimed(id: String, reward: int) -> void:
 
 
 func _finish_away_catchup() -> void:
+	# Settle once: a duplicate call or a re-entry from the final away_progress signal does nothing.
+	if not _away_finish_armed:
+		return
+	_away_finish_armed = false
 	var dead := get_alive_count() < _away_alive_before
 	if dead or ended or outcome != "":
 		apply_snapshot(_away_backup)
@@ -600,6 +609,8 @@ func _finish_away_catchup() -> void:
 		tutorial_open = false
 		player_orders.show_briefing(false)
 		player_orders.hide_outcome()
+	# Overtime is paid before the net figures, so the card's Salvage line includes it, and before any save.
+	_pay_away_overtime()
 	_away_report.day_to = keep_running_day()
 	_away_report.meals_delta = food_system.meals - _away_meals_before
 	_away_report.salvage_delta = food_system.salvage - _away_salvage_before
@@ -632,6 +643,27 @@ func _finish_away_catchup() -> void:
 	save_game(false)
 	_away_backup = {}
 	away_finished.emit(_away_report.duplicate(true))
+
+
+# A clean full replay of a long absence pays its own measured Reclaimer income for hours 3-12. Salvage only.
+@warning_ignore("integer_division")
+func _pay_away_overtime() -> void:
+	var report := _away_report
+	if bool(report.rolled_back) or str(report.stop) != "" or _away_cap_overridden:
+		return
+	if int(report.ran_ticks) != VaultAway.CAP_TICKS or int(report.credited_ticks) != VaultAway.CAP_TICKS:
+		return
+	var away_seconds := int(report.away_seconds)
+	var reclaimed := int(report.reclaimed_salvage)
+	if away_seconds <= VaultAway.TIER2_END or reclaimed <= 0:
+		return
+	var replay_sim := roundi(VaultAway.CAP_TICKS * SIMULATION_TICK)
+	var award := reclaimed * VaultAway.overtime_sim_seconds(away_seconds) / replay_sim
+	if award <= 0:
+		return
+	food_system.add_salvage(award)
+	report.overtime_seconds = mini(away_seconds, VaultAway.OVERTIME_END) - VaultAway.TIER2_END
+	report.overtime_salvage = award
 
 
 func records_enabled() -> bool:

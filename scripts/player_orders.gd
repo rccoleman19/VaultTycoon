@@ -15,6 +15,7 @@ const AWAY_CONTENT_WIDTH := 466.0
 const AWAY_STEADY_TEXT := "The crew held the vault steady. Nothing changed."
 const AWAY_STEADY_EARNED_TEXT := "The crew held the vault steady."
 const AWAY_CAP_TEXT := "Time away beyond 3 h isn't counted."
+const AWAY_NO_OVERTIME_TEXT := "No overtime: the crew needed you."
 const AWAY_TICKS_PER_DAY := 400
 
 # Keep a plain-text view for alert clause/fold readers while rendering each row separately.
@@ -5305,9 +5306,14 @@ func away_summary(report: Dictionary) -> Array:
 			return lines
 		lines.append([AWAY_STEADY_TEXT, "lead"])
 		return lines
+	# A paid card spends one row on overtime: the intro shares one row and the milestone subtotal goes.
+	var paid := int(report.get("overtime_salvage", 0)) > 0
 	if days > 0:
-		lines.append(["Your vault ran %d day%s while you were away" % [days, "" if days == 1 else "s"], "lead"])
-		lines.append(["Day %d → Day %d" % [int(report.day_from), int(report.day_to)], "muted"])
+		if paid:
+			lines.append(["Vault ran %d day%s · Day %d → Day %d" % [days, "" if days == 1 else "s", int(report.day_from), int(report.day_to)], "lead"])
+		else:
+			lines.append(["Your vault ran %d day%s while you were away" % [days, "" if days == 1 else "s"], "lead"])
+			lines.append(["Day %d → Day %d" % [int(report.day_from), int(report.day_to)], "muted"])
 		# Gains read green; a loss reads in the warning tone on its own line, never as a reward.
 		var gains: Array[String] = []
 		var losses: Array[String] = []
@@ -5338,7 +5344,7 @@ func away_summary(report: Dictionary) -> Array:
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
 			# Only worth a line when the Annex trickle or haul makes the salvage line differ from the caches.
-			if int(report.get("claimed_salvage", 0)) != int(report.get("salvage_delta", 0)):
+			if not paid and int(report.get("claimed_salvage", 0)) != int(report.get("salvage_delta", 0)):
 				lines.append(["of which milestones +%d salvage" % int(report.claimed_salvage), "muted"])
 		if stop.is_empty():
 			if bool(report.get("all_steady", false)):
@@ -5359,9 +5365,23 @@ func away_summary(report: Dictionary) -> Array:
 		else:
 			lines.append(["%s ran low on %s (%d) on Day %d." % [str(report.get("stop_name", "")), stop, int(report.get("stop_value", 0)), day], "stop"])
 		lines.append([AWAY_STOP_ADVICE, "stop"])
-	if bool(report.get("capped", false)):
-		lines.append([AWAY_CAP_TEXT, "hint"])
+	if paid:
+		lines.append([away_overtime_line(report), "reward"])
+	elif bool(report.get("capped", false)):
+		# A guard stop forfeits overtime the vault was earning; say why instead of the cap rule.
+		var forfeited := not stop.is_empty() and int(report.get("reclaimed_salvage", 0)) > 0
+		lines.append([AWAY_NO_OVERTIME_TEXT if forfeited else AWAY_CAP_TEXT, "hint"])
 	return lines
+
+
+# "Overtime 5h 0m · Reclaimers +N salvage"; drops "Reclaimers " only if the row would not fit on one line.
+func away_overtime_line(report: Dictionary) -> String:
+	var award := int(report.get("overtime_salvage", 0))
+	var text := "Overtime %s · Reclaimers +%d salvage" % [VaultAway.overtime_label(report), award]
+	var font_size := int(AWAY_LINE_STYLES.reward[0])
+	if ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > AWAY_CONTENT_WIDTH:
+		text = "Overtime %s · +%d salvage" % [VaultAway.overtime_label(report), award]
+	return text
 
 
 # The parts row with any auto-fits folded in; "" when neither happened.
