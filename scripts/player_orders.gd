@@ -206,6 +206,7 @@ const WINGS_BUTTON_SHORT_TEXT := "WINGS"
 const BRIEFING_ROW_INSET := 42.0
 const LEDGER_TITLE := "WING LEDGER"
 const LEDGER_SELECT_HINT := "SELECT puts the wing in the briefing. Nothing starts until you begin."
+const LEDGER_VIEW_HINT := "View only during a shift. Choose a wing at the opening briefing."
 const LEDGER_PAGE_ROWS := 8
 const LEDGER_WIDTH := 640.0
 const LEDGER_BORDER := 3
@@ -215,7 +216,9 @@ const LEDGER_ROW_SEPARATION := 8
 var briefing_wings_button: Button
 var wing_ledger_overlay: Control
 var wing_ledger_panel: PanelContainer
+var wing_ledger_filter_button: Button
 var wing_ledger_header: Label
+var wing_ledger_empty: Label
 # One {"row", "label", "button"} per slot; the slots are reused on every page.
 var wing_ledger_rows: Array[Dictionary] = []
 var wing_ledger_pager: HBoxContainer
@@ -229,6 +232,7 @@ var _wing_ledger_fit_queued := false
 # The one catalog read: {"usable", "wings": {key: record}, "best": {key: run}, "best_on"}; {} when hidden.
 var _ledger_snapshot: Dictionary = {}
 var _ledger_page := 0
+var _ledger_unstarred_only := false
 var help_button: Button
 var sound_button: Button
 var breach_warning_panel: PanelContainer
@@ -5180,16 +5184,15 @@ func _confirm_new_shift() -> void:
 	game.begin_shift()
 
 
-# WING LEDGER (slice 11): every recorded wing in one read-only list, opened from the opening
-# briefing. One snapshot (records once, wing_best at most once) feeds the button, rows, sort, pages,
-# header and unlock checks; nothing here writes. SELECT re-rolls the briefing's wing like the steppers.
+# The opening briefing allows SELECT. HELP offers the same snapshot for viewing during a live shift.
 func _ledger_may_show() -> bool:
 	return (
 		briefing_overlay != null
 		and briefing_overlay.visible
-		and _briefing_is_opening
 		and game != null
 		and not game.away_active()
+		and not is_away_card_open()
+		and (_briefing_is_opening or _can_open_help())
 		and game.ledger_enabled()
 	)
 
@@ -5382,17 +5385,30 @@ func _build_wing_ledger() -> void:
 	content.add_theme_constant_override("separation", 6)
 	content.minimum_size_changed.connect(_queue_fit_wing_ledger_panel)
 	margin.add_child(content)
+	var title_row := HBoxContainer.new()
+	content.add_child(title_row)
 	var title := Label.new()
 	title.name = "WingLedgerTitle"
 	title.text = LEDGER_TITLE
 	title.add_theme_font_size_override("font_size", 24)
 	title.add_theme_color_override("font_color", Color("efc56b"))
-	content.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+	wing_ledger_filter_button = Button.new()
+	wing_ledger_filter_button.name = "WingLedgerFilter"
+	wing_ledger_filter_button.custom_minimum_size.x = 156
+	wing_ledger_filter_button.add_theme_font_size_override("font_size", 14)
+	wing_ledger_filter_button.pressed.connect(_toggle_ledger_filter)
+	title_row.add_child(wing_ledger_filter_button)
 	wing_ledger_header = Label.new()
 	wing_ledger_header.name = "WingLedgerHeader"
 	wing_ledger_header.add_theme_font_size_override("font_size", 16)
 	wing_ledger_header.add_theme_color_override("font_color", Color("75d4b4"))
 	content.add_child(wing_ledger_header)
+	wing_ledger_empty = Label.new()
+	wing_ledger_empty.name = "WingLedgerEmpty"
+	wing_ledger_empty.text = "Every recorded wing has a grade."
+	content.add_child(wing_ledger_empty)
 	for index in LEDGER_PAGE_ROWS:
 		var row := HBoxContainer.new()
 		row.name = "WingLedgerRow%d" % (index + 1)
@@ -5437,7 +5453,6 @@ func _build_wing_ledger() -> void:
 	content.add_child(wing_ledger_footer)
 	wing_ledger_hint = Label.new()
 	wing_ledger_hint.name = "WingLedgerHint"
-	wing_ledger_hint.text = LEDGER_SELECT_HINT
 	wing_ledger_hint.add_theme_font_size_override("font_size", 14)
 	wing_ledger_hint.add_theme_color_override("font_color", Color("8faeb7"))
 	content.add_child(wing_ledger_hint)
@@ -5495,8 +5510,10 @@ func show_wing_ledger(visible: bool) -> void:
 	_ledger_snapshot = _read_ledger_snapshot()
 	if not bool(_ledger_snapshot.usable):
 		briefing_wings_button.visible = false
+		_configure_briefing_focus(_briefing_is_opening)
 		_focus_first_briefing_control(_briefing_is_opening)
 		return
+	_ledger_unstarred_only = false
 	_ledger_page = 0
 	wing_ledger_overlay.visible = true
 	_render_wing_ledger()
@@ -5509,10 +5526,27 @@ func ledger_page() -> int:
 	return _ledger_page
 
 
+func _toggle_ledger_filter() -> void:
+	if not is_wing_ledger_open():
+		return
+	_ledger_unstarred_only = not _ledger_unstarred_only
+	_ledger_page = 0
+	_render_wing_ledger()
+	wing_ledger_filter_button.grab_focus()
+
+
+func _filtered_ledger_entries() -> Array[Dictionary]:
+	var entries := ledger_entries()
+	if _ledger_unstarred_only:
+		return entries.filter(func(entry: Dictionary) -> bool: return entry.record.best_stars == null)
+	return entries
+
+
 func step_ledger_page(direction: int) -> void:
 	if not is_wing_ledger_open():
 		return
-	var pages := ledger_page_count((_ledger_snapshot.wings as Dictionary).size())
+	var entries := _filtered_ledger_entries()
+	var pages := ledger_page_count(entries.size())
 	var page := clampi(_ledger_page + direction, 0, pages - 1)
 	if page == _ledger_page:
 		return
@@ -5521,7 +5555,7 @@ func step_ledger_page(direction: int) -> void:
 		arrows.reverse()
 	var keep_focus := get_viewport().gui_get_focus_owner() in arrows
 	_ledger_page = page
-	_render_wing_ledger()
+	_render_wing_ledger(entries)
 	# As on the steppers: focus stays on the arrow used, or moves to the other at an endpoint.
 	if keep_focus:
 		for button: Button in arrows:
@@ -5530,10 +5564,12 @@ func step_ledger_page(direction: int) -> void:
 				break
 
 
-func _render_wing_ledger() -> void:
-	var entries := ledger_entries()
+func _render_wing_ledger(entries: Array[Dictionary] = _filtered_ledger_entries()) -> void:
 	var pages := ledger_page_count(entries.size())
 	_ledger_page = clampi(_ledger_page, 0, pages - 1)
+	wing_ledger_filter_button.text = "ALL WINGS" if _ledger_unstarred_only else "UN-STARRED ONLY"
+	wing_ledger_empty.visible = entries.is_empty()
+	wing_ledger_hint.text = LEDGER_SELECT_HINT if _briefing_is_opening else LEDGER_VIEW_HINT
 	wing_ledger_header.text = ledger_header_text()
 	var unlocked := ledger_unlocked_sublevel(_ledger_snapshot.get("wings", {}))
 	for slot_index in LEDGER_PAGE_ROWS:
@@ -5542,7 +5578,8 @@ func _render_wing_ledger() -> void:
 		var index := _ledger_page * LEDGER_PAGE_ROWS + slot_index
 		var shown := index < entries.size()
 		(slot.row as Control).visible = shown
-		# Rebound on every page: no row keeps a callback to an earlier page's wing.
+		button.visible = _briefing_is_opening
+		# Clear stale SELECT callbacks even on hidden slots. Audio uses button_down.
 		for connection: Dictionary in button.pressed.get_connections():
 			button.pressed.disconnect(connection.callable)
 		if not shown:
@@ -5551,14 +5588,15 @@ func _render_wing_ledger() -> void:
 		var entry := entries[index]
 		var on_deck: bool = entry.seed == game.wing_seed and entry.sublevel == game.sublevel
 		(slot.label as Label).text = _fitted_ledger_row_text(slot.label, entry, on_deck)
-		button.disabled = on_deck or int(entry.sublevel) < unlocked
-		button.pressed.connect(_select_ledger_wing.bind(String(entry.key)))
+		button.disabled = not _briefing_is_opening or on_deck or int(entry.sublevel) < unlocked
+		if _briefing_is_opening:
+			button.pressed.connect(_select_ledger_wing.bind(String(entry.key)))
 	wing_ledger_pager.visible = entries.size() > LEDGER_PAGE_ROWS
 	wing_ledger_page_label.text = "PAGE %d/%d" % [_ledger_page + 1, pages]
 	wing_ledger_prev_button.disabled = _ledger_page <= 0
 	wing_ledger_next_button.disabled = _ledger_page >= pages - 1
 	wing_ledger_footer.text = ledger_footer_text()
-	_configure_briefing_focus(true)
+	_configure_briefing_focus(_briefing_is_opening)
 	var controls := _wing_ledger_focus_controls()
 	var focus_owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	if focus_owner != null and not focus_owner in controls and not controls.is_empty():
@@ -5572,6 +5610,7 @@ func _wing_ledger_focus_controls() -> Array[Control]:
 		var button := slot.button as Button
 		if (slot.row as Control).visible and not button.disabled:
 			controls.append(button)
+	controls.append(wing_ledger_filter_button)
 	if wing_ledger_pager.visible:
 		for button: Button in [wing_ledger_prev_button, wing_ledger_next_button]:
 			if not button.disabled:
@@ -5602,16 +5641,19 @@ func _select_ledger_wing(key: String) -> void:
 		_focus_first_briefing_control(_briefing_is_opening)
 
 
+func _can_open_help() -> bool:
+	return (
+		game != null
+		and not game.tutorial_open
+		and not game.ended
+		and game.outcome != "death"
+		and not (game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged)
+	)
+
+
 func open_help() -> void:
-	if (
-		game == null
-		or game.tutorial_open
-		or game.ended
-		or game.outcome == "death"
-		or (game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged)
-	):
-		return
-	show_briefing(true, false)
+	if _can_open_help():
+		show_briefing(true, false)
 
 
 func is_help_open() -> bool:
@@ -5730,6 +5772,7 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 	if game == null or not game.keep_running:
 		return
 	if not away_bar.visible or not is_away_card_open():
+		_refresh_wings_button()
 		_away_start_day = day
 		_away_shown_day = -1
 		away_title.text = "CATCHING UP"
@@ -5943,6 +5986,8 @@ func _close_away_card(resume: bool) -> void:
 		architect_panel.visible = true
 	_away_shown_day = -1
 	game.acknowledge_away(resume)
+	if briefing_overlay.visible:
+		_refresh_wings_button()
 	refresh()
 
 

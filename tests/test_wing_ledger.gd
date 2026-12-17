@@ -1,8 +1,7 @@
 extends "res://tests/reclaimer_base.gd"
 
-# WING LEDGER (slice 11): the read-only catalog of recorded wings on the opening briefing, SELECT
-# back onto the briefing, and the away-replay terminal-loss records guard. Every sidecar, save and
-# checkpoint is owned by this suite in its own folder and removed at the end.
+# WING LEDGER: opening SELECT, view-only HELP, filtering and the away-replay terminal-loss guard.
+# Every fixture file is owned by this suite and removed at the end.
 
 const WING := 0x0777
 const KR := VaultGame.KEEP_RUNNING_KEY
@@ -42,6 +41,13 @@ func _run() -> void:
 	_dir = "user://test_wing_ledger_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir))
 	await _run_frame_case("wing_ledger_visibility_and_gate", _test_visibility_and_gate)
+	await _run_frame_case("wing_ledger_help_records", _test_help_records)
+	await _run_frame_case("wing_ledger_help_contexts", _test_help_contexts)
+	await _run_frame_case("wing_ledger_help_non_death_outcome", _test_help_non_death_outcome)
+	await _run_frame_case("wing_ledger_help_resume", _test_help_resume)
+	await _run_frame_case("wing_ledger_help_read_only", _test_help_read_only)
+	await _run_frame_case("wing_ledger_unstarred", _test_unstarred)
+	await _run_frame_case("wing_ledger_empty_filter", _test_empty_filter)
 	await _run_frame_case("wing_ledger_rows_sort_and_marks", _test_rows_sort_and_marks)
 	await _run_frame_case("wing_ledger_paging", _test_paging)
 	await _run_frame_case("wing_ledger_single_read_and_no_writes", _test_single_read_and_no_writes)
@@ -196,9 +202,9 @@ func _test_visibility_and_gate() -> void:
 	_assert_false(_wings_shown(game), "mid-run: the briefing and WINGS ▸ are gone")
 	orders.open_help()
 	_assert_true(orders.briefing_overlay.visible and not orders._briefing_is_opening, "fixture: HELP is up")
-	_assert_false(_wings_shown(game), "HELP hides WINGS ▸")
+	_assert_true(_wings_shown(game), "HELP shows WINGS ▸ with usable records")
 	orders.show_wing_ledger(true)
-	_assert_false(orders.is_wing_ledger_open(), "HELP cannot open the ledger")
+	_assert_true(orders.is_wing_ledger_open() and orders.is_help_open(), "the ledger opens over HELP")
 	orders.show_briefing(false)
 	game.new_game(false, WING, 7)
 	game.begin_shift()
@@ -278,6 +284,200 @@ func _test_visibility_and_gate() -> void:
 	_assert_false(_row_texts(rooted)[0].contains("WIN"), "and no row shows a best")
 	_dispose(rooted)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(root_path))
+
+
+func _test_help_records() -> void:
+	var valid := _records(_many(2, 1))
+	var invalid := _path("invalid")
+	_write(invalid, "{bad")
+	var recovered := _path("recovered")
+	_write(recovered, "{bad")
+	_write(recovered + ".bak", _bytes(valid))
+	var future := _records(_many(1), WingRecords.VERSION + 1)
+	_write(future + ".bak", _bytes(valid))
+	for path: String in ["", _path("missing"), invalid, future, _records({}), recovered, valid]:
+		var game := _launch(path)
+		game.begin_shift()
+		var orders := game.player_orders
+		orders.open_help()
+		var usable := path in [valid, recovered]
+		_assert_equal(_wings_shown(game), usable, "HELP gates WINGS ▸ on usable records at '%s'" % path)
+		_assert_equal(orders.briefing_wings_button in orders._briefing_focus_controls(false), usable, "only usable records add WINGS ▸ to HELP focus")
+		orders.show_wing_ledger(true)
+		_assert_equal(orders.is_wing_ledger_open(), usable, "direct open respects the same gate at '%s'" % path)
+		if usable:
+			_assert_equal(_row_texts(game).size(), 2, "only recorded wings appear, even on seed 0")
+			_assert_false(" ".join(_row_texts(game)).contains("ON DECK"), "no invented current wing")
+		_dispose(game)
+	var isolated := _launch(valid, WingBest.DEFAULT_PATH)
+	isolated.begin_shift()
+	_reset(isolated)
+	isolated.player_orders.open_help()
+	isolated.player_orders.show_wing_ledger(true)
+	_assert_equal(_counts(isolated), [2, 0], "HELP and ledger each read once, leaving the default Best alone")
+	isolated._process(1.0)
+	isolated._process(1.0)
+	_assert_equal(_counts(isolated), [2, 0], "modal frames do not read either store")
+	_dispose(isolated)
+
+
+func _assert_help_blocked(game: VaultGame, context: String) -> void:
+	var orders := game.player_orders
+	# Exercise the ledger's own guard even if HELP itself would refuse to open.
+	orders.show_briefing(true, false)
+	_assert_false(_wings_shown(game), "%s hides WINGS ▸" % context)
+	orders.show_wing_ledger(true)
+	_assert_false(orders.is_wing_ledger_open(), "%s blocks a forced open" % context)
+	orders.show_briefing(false)
+
+
+func _test_help_contexts() -> void:
+	var game := _launch(_records(_many(1)))
+	_assert_true(game.tutorial_open and _wings_shown(game), "tutorial still permits the opening ledger")
+	_assert_help_blocked(game, "tutorial HELP")
+	game.begin_shift()
+	game.breach_system.advance(0.0, game.breach_system.warning_at)
+	_assert_true(game.breach_system.phase == BreachSystem.Phase.WARNING and not game.breach_system.warning_acknowledged, "fixture: breach warning")
+	_assert_help_blocked(game, "unacknowledged warning")
+	game.acknowledge_breach_warning(false)
+	game.player_orders.open_help()
+	_assert_true(_wings_shown(game), "acknowledging the warning restores access")
+	game.player_orders.show_briefing(false)
+	game._finish_death()
+	_assert_help_blocked(game, "death recap")
+	game._finish_loss()
+	_assert_help_blocked(game, "ended loss")
+	_dispose(game)
+	game = _kr_vault()
+	var orders := game.player_orders
+	orders.open_help()
+	_assert_true(_wings_shown(game), "Keep Running offers WINGS ▸")
+	orders.show_wing_ledger(true)
+	_assert_true(orders.is_wing_ledger_open(), "Keep Running opens the ledger")
+	_key(game, KEY_M)
+	_assert_true(game.vault_audio.muted and orders.is_wing_ledger_open(), "M still mutes over the HELP ledger")
+	orders.show_briefing(false)
+	_assert_true(game.start_away_catchup(4), "fixture: replay started")
+	_assert_help_blocked(game, "away replay")
+	while game.away_active():
+		game._run_away_tick()
+	_assert_true(orders.is_away_card_open() and orders.is_briefing_open(), "fixture: finished WELCOME BACK card")
+	_assert_help_blocked(game, "WELCOME BACK")
+	_dispose(game)
+
+
+func _test_help_non_death_outcome() -> void:
+	var game := _launch()
+	game.begin_shift()
+	game.outcome = "other"
+	game.player_orders.open_help()
+	_assert_true(not game.ended and game.player_orders.is_help_open(), "a live non-death outcome still permits HELP")
+	_dispose(game)
+
+
+func _test_help_resume() -> void:
+	var game := _kr_vault()
+	var orders := game.player_orders
+	orders.open_help()
+	orders.show_wing_ledger(true)
+	_assert_true(orders.is_help_open() and orders.is_wing_ledger_open(), "fixture: ledger over Keep Running HELP")
+	_assert_true(game.start_away_catchup(4), "fixture: replay starts with the ledger open")
+	_assert_false(orders.is_wing_ledger_open(), "replay immediately closes the HELP ledger")
+	_assert_false(_wings_shown(game), "replay hides WINGS ▸ on existing HELP")
+	while game.away_active():
+		game._run_away_tick()
+	_assert_true(orders.is_away_card_open() and orders.away_resume_button.has_focus(), "WELCOME BACK owns focus")
+	_assert_false(orders.is_wing_ledger_open() or _wings_shown(game), "WELCOME BACK keeps the ledger and WINGS ▸ hidden")
+	orders.away_stay_button.pressed.emit()
+	_assert_true(_wings_shown(game), "returning to HELP restores WINGS ▸")
+	_dispose(game)
+
+
+func _assert_view_only(orders: PlayerOrders) -> void:
+	_assert_equal(orders.wing_ledger_hint.text, "View only during a shift. Choose a wing at the opening briefing.", "view-only hint")
+	for slot: Dictionary in orders.wing_ledger_rows:
+		var button := slot.button as Button
+		_assert_true(not button.visible and button.disabled and button.pressed.get_connections().is_empty(), "%s has no visible, enabled or bound SELECT" % slot.row.name)
+
+
+func _test_help_read_only() -> void:
+	var records := _records({"07-0777": _entry(true, 2, 7), "06-0777": _entry(false, null, 3), "06-0123": _entry(false, null, 4)})
+	var best := _path("best")
+	_write(best, _best_doc({"07-0777": _run_entry(true, 7, 280.0, 3)}))
+	var game := _launch(records, best)
+	var orders := game.player_orders
+	game.audio_prefs_path = _path("prefs")
+	game.idle_start_prefs_path = game.audio_prefs_path
+	_write(game.audio_prefs_path, "[audio]\nmuted=false\n")
+	game.new_game(true, WING, 7)
+	# Leave real SELECT callbacks on the reusable slots before entering HELP.
+	orders.show_wing_ledger(true)
+	orders.show_wing_ledger(false)
+	game.begin_shift()
+	game.set_speed(3)
+	game._process(0.015)
+	_assert_true(game.save_game(false), "fixture: live shift saved")
+	var files := [records, best, game.save_path, game.checkpoint_path, game.audio_prefs_path]
+	var before := _mtimes(files)
+	_reset(game)
+	for paused: bool in [false, true]:
+		if paused:
+			game.toggle_pause()
+		var elapsed := game.day_cycle.elapsed_seconds
+		var remainder := game._simulation_accumulator
+		_assert_equal(game.is_simulation_paused(), paused, "fixture: paused = %s" % paused)
+		orders.help_button.pressed.emit()
+		await _layout()
+		_assert_true(game.is_simulation_paused() and orders.is_help_open(), "HELP pauses the simulation")
+		if not paused:
+			_row_on_one_line(orders, "HELP")
+			var row := orders.briefing_wings_button.get_parent() as HBoxContainer
+			print("HELP footer: %.0f px required / %.0f px available" % [orders.briefing_button_row_width(), row.size.x])
+		orders.briefing_wings_button.pressed.emit()
+		await _layout()
+		_assert_true(orders.is_help_open() and orders.is_wing_ledger_open(), "HELP stays underneath")
+		_assert_view_only(orders)
+		_assert_true(_row_for(game, "07-0777").label.text.contains("ON DECK"), "current shift is on deck")
+		_assert_false(_row_for(game, "06-0777").label.text.contains("ON DECK"), "same seed on another level is not on deck")
+		orders._select_ledger_wing("06-0123")
+		_assert_equal([game.wing_seed, game.sublevel, game.tutorial_open, orders.is_wing_ledger_open()], [WING, 7, false, true], "forced SELECT cannot switch wings or restart")
+		var toggle := orders.wing_ledger_filter_button
+		var close := orders.wing_ledger_close_button
+		_assert_equal(orders._briefing_focus_controls(false), [toggle, close], "only toggle and CLOSE take focus")
+		toggle.grab_focus()
+		_key(game, KEY_SPACE)
+		_assert_equal(toggle.text, "UN-STARRED ONLY", "Space cannot activate the filter")
+		for key: Key in [KEY_TAB, KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN]:
+			_key(game, key)
+			_assert_equal(_focus(game), close, "navigation stays inside the ledger")
+			_key(game, KEY_TAB, true)
+			_assert_equal(_focus(game), toggle, "Shift+Tab returns to the toggle")
+		_key(game, KEY_ENTER)
+		_assert_equal([_focus(game), toggle.text, _row_texts(game).size()], [toggle, "ALL WINGS", 2], "HELP filter keeps focus and hides the graded wing")
+		_assert_view_only(orders)
+		game._process(10.0)
+		_assert_equal([game.is_simulation_paused(), game.user_paused, game.simulation_speed, game.day_cycle.elapsed_seconds, game._simulation_accumulator], [true, paused, 3, elapsed, remainder], "modal time never accumulates")
+		close.pressed.emit()
+		_assert_equal([orders.is_wing_ledger_open(), orders.is_help_open(), _focus(game)], [false, true, orders.briefing_wings_button], "CLOSE returns to WINGS ▸ on HELP")
+		_key(game, KEY_ENTER)
+		_assert_equal([toggle.text, _row_texts(game).size()], ["UN-STARRED ONLY", 3], "reopening HELP ledger resets to all")
+		_key(game, KEY_ESCAPE)
+		_assert_equal([orders.is_wing_ledger_open(), orders.is_help_open(), _focus(game), game.is_simulation_paused()], [false, true, orders.briefing_wings_button, true], "first Esc closes only the ledger")
+		_key(game, KEY_ESCAPE)
+		_assert_false(orders.is_briefing_open(), "second Esc closes HELP")
+		_assert_equal([game.is_simulation_paused(), game.user_paused, game.simulation_speed, game.day_cycle.elapsed_seconds, game._simulation_accumulator], [paused, paused, 3, elapsed, remainder], "shift returns exactly as it was")
+		game._process(0.03)
+		_assert_approximately(game.day_cycle.elapsed_seconds, elapsed + (0.0 if paused else VaultGame.SIMULATION_TICK), 0.00001, "only the new frame advances the running shift")
+		_assert_equal(_attempts(game), [0, 0], "HELP never attempts to write records or Best")
+		_assert_variants_equal(before, _mtimes(files), "records, Best, save, checkpoint and prefs bytes and mtimes unchanged")
+	game.new_game(true, WING, 7)
+	orders.show_wing_ledger(true)
+	_assert_equal(orders.wing_ledger_hint.text, PlayerOrders.LEDGER_SELECT_HINT, "opening restores the SELECT hint")
+	var select := _row_for(game, "06-0123").button as Button
+	_assert_true(select.is_visible_in_tree() and not select.disabled, "opening restores SELECT")
+	select.pressed.emit()
+	_assert_equal([game.wing_seed, game.sublevel, orders.is_wing_ledger_open()], [0x0123, 6, false], "opening SELECT still works after HELP")
+	_dispose(game)
 
 
 func _test_rows_sort_and_marks() -> void:
@@ -365,6 +565,83 @@ func _many(count: int, won := 0) -> Dictionary:
 	for index in count:
 		wings["07-%04X" % (index + 1)] = _entry(index < won, 1 if index < won else null, 100 + index)
 	return wings
+
+
+func _test_unstarred() -> void:
+	# Eight graded wins, one ungraded win and eight losses. Only the graded 06 win unlocks 05.
+	var wings := _many(17, 8)
+	wings.erase("07-0001")
+	wings["06-0001"] = _entry(true, 3, 100, true, 13)
+	wings["07-0002"] = _entry(true, 2, 101)
+	wings["07-0009"] = _entry(true, null, 108, true)
+	wings.erase("07-0011")
+	wings["05-0011"] = _entry(false, null, 116)
+	var game := _launch(_records(wings))
+	var orders := game.player_orders
+	orders.show_wing_ledger(true)
+	await _layout()
+	var toggle := orders.wing_ledger_filter_button
+	var panel := orders.wing_ledger_panel.get_global_rect()
+	_assert_true(Rect2(0, 0, 1280, 720).encloses(panel) and panel.encloses(toggle.get_global_rect()), "eight rows, pager and filter fit at 1280x720")
+	var title := toggle.get_parent().get_node("WingLedgerTitle") as Label
+	_assert_true(toggle.get_combined_minimum_size().y <= title.get_combined_minimum_size().y, "filter fits the existing title height")
+	_assert_equal(toggle.button_down.get_connections().size(), 1, "filter gets one audio hook")
+	_assert_true(toggle in orders._briefing_focus_controls(true), "opening focus ring includes the filter")
+	_assert_equal(toggle.text, "UN-STARRED ONLY", "opening defaults to all")
+	var totals := [orders.wing_ledger_header.text, orders.wing_ledger_footer.text]
+	_reset(game)
+	orders.step_ledger_page(1)
+	_assert_equal(orders.wing_ledger_page_label.text, "PAGE 2/3", "all 17 wings span three pages")
+	toggle.grab_focus()
+	_key(game, KEY_ENTER)
+	_assert_equal([_focus(game), toggle.text, orders.wing_ledger_pager.visible, orders.wing_ledger_page_label.text], [toggle, "ALL WINGS", true, "PAGE 1/2"], "filter keeps focus and starts nine wings at page one")
+	_assert_equal([orders.wing_ledger_header.text, orders.wing_ledger_footer.text], totals, "header and CHARTER still count graded wings")
+	var keys := []
+	for text: String in _row_texts(game):
+		keys.append(text.left(7))
+	_assert_equal(keys, ["07-0009", "05-0011", "07-0010", "07-000F", "07-000E", "07-000D", "07-000C", "07-000B"], "null win and losses keep sorted order, excluding grades 1, 2 and 3")
+	_assert_false((_row_for(game, "05-0011").button as Button).disabled, "graded win still unlocks filtered 05 SELECT")
+	orders.step_ledger_page(1)
+	_assert_equal(orders.wing_ledger_page_label.text, "PAGE 2/2", "filtered pager uses nine entries")
+	_assert_equal(_row_texts(game), ["07-000A · — · DAY 109"], "last ungraded wing appears once")
+	_assert_true(orders.wing_ledger_next_button.disabled and not orders.wing_ledger_prev_button.disabled, "filtered last page enables only previous")
+	orders.step_ledger_page(1)
+	_assert_equal(orders.ledger_page(), 1, "filtered paging stops at page two")
+	toggle.pressed.emit()
+	_assert_equal([orders.wing_ledger_page_label.text, _focus(game)], ["PAGE 1/3", toggle], "returning to all resets the page and keeps focus")
+	toggle.pressed.emit()
+	_assert_equal(_counts(game), [0, 0], "paging and filtering use the snapshot")
+	orders.show_wing_ledger(false)
+	orders.show_wing_ledger(true)
+	_assert_equal([toggle.text, orders.wing_ledger_page_label.text], ["UN-STARRED ONLY", "PAGE 1/3"], "opening ledger also resets on reopen")
+	_dispose(game)
+
+
+func _test_empty_filter() -> void:
+	var game := _launch(_records(_many(9, 9)))
+	game.begin_shift()
+	var orders := game.player_orders
+	orders.open_help()
+	orders.show_wing_ledger(true)
+	var toggle := orders.wing_ledger_filter_button
+	var close := orders.wing_ledger_close_button
+	_assert_true(orders.wing_ledger_pager.visible, "fixture: all wings need a pager")
+	toggle.pressed.emit()
+	await _layout()
+	_assert_true(orders.wing_ledger_empty.is_visible_in_tree(), "filtered empty message visible")
+	_assert_equal(orders.wing_ledger_empty.text, "Every recorded wing has a grade.", "empty message")
+	_assert_true(_row_texts(game).is_empty() and not orders.wing_ledger_pager.visible, "empty filter hides every row and the pager")
+	orders.step_ledger_page(1)
+	_assert_equal([orders.ledger_page(), orders.wing_ledger_page_label.text], [0, "PAGE 1/1"], "empty filter has no second page")
+	_assert_equal(orders._wing_ledger_focus_controls(), [toggle, close], "only toggle and CLOSE remain")
+	_assert_equal(_focus(game), toggle, "empty result retains focus")
+	_key(game, KEY_TAB)
+	_assert_equal(_focus(game), close, "Tab reaches CLOSE")
+	_key(game, KEY_TAB)
+	_assert_equal(_focus(game), toggle, "Tab wraps to the toggle")
+	_key(game, KEY_ENTER)
+	_assert_true(not orders.wing_ledger_empty.visible and orders.wing_ledger_pager.visible and _row_texts(game).size() == 8, "ALL WINGS restores rows and pager")
+	_dispose(game)
 
 
 func _test_paging() -> void:
