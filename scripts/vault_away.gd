@@ -109,6 +109,11 @@ static func empty_report() -> Dictionary:
 		"claimed_salvage": 0,
 		"feasts": 0,
 		"reclaimed_salvage": 0,
+		"expansion_stage": -1, # No funding, 0 for the Annex, 1–3 for the last Deep Wing stage funded.
+		"expansion_meals": 0,
+		"annex_salvage": 0,
+		"deep_wing_salvage": 0,
+		"annex_opened": false,
 		"fabricated_parts": 0,
 		"contract_salvage": 0,
 		"fabricator_salvage": 0,

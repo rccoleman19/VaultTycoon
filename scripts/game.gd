@@ -607,6 +607,11 @@ func _finish_away_catchup() -> void:
 		_away_report.claimed_salvage = 0
 		_away_report.feasts = 0
 		_away_report.reclaimed_salvage = 0
+		_away_report.expansion_stage = -1
+		_away_report.expansion_meals = 0
+		_away_report.annex_salvage = 0
+		_away_report.deep_wing_salvage = 0
+		_away_report.annex_opened = false
 		_away_report.recruits.clear()
 		_away_report.contracts.clear()
 		_away_report.fabricated_parts = 0
@@ -4119,9 +4124,15 @@ func _advance_annex(delta_seconds: float) -> void:
 		if annex_meals < ANNEX_MEALS and food_system.meals > annex_reserve and not _annex_crew_hungry():
 			food_system.meals -= 1
 			annex_meals += 1
+			if _away_running:
+				_away_report.expansion_stage = 0
+				_away_report.expansion_meals += 1
 		if annex_salvage < ANNEX_SALVAGE and food_system.salvage > 0 and not _blueprints_unbuilt():
 			food_system.salvage -= 1
 			annex_salvage += 1
+			if _away_running:
+				_away_report.expansion_stage = 0
+				_away_report.annex_salvage += 1
 		_reconcile_annex()
 
 
@@ -4219,6 +4230,8 @@ func _grant_annex_payoff() -> void:
 	if annex_resident() != null or annex_room_short() > 0:
 		return
 	_spawn_crew_kit(annex_resident_id(), ANNEX_RESIDENT_NAME)
+	if _away_running:
+		_away_report.annex_opened = true
 
 
 # The crew kit the Annex and every Deep Wing stage grant: the four ANNEX_FIXTURES on free cells and a
@@ -4365,9 +4378,15 @@ func _advance_deep_wing(delta_seconds: float) -> void:
 		if deep_wing_meals < deep_wing_meals_quota() and food_system.meals > annex_reserve and not _annex_crew_hungry():
 			food_system.meals -= 1
 			deep_wing_meals += 1
+			if _away_running:
+				_away_report.expansion_stage = deep_wing_stage + 1
+				_away_report.expansion_meals += 1
 		if deep_wing_salvage < deep_wing_salvage_quota() and food_system.salvage > DEEP_WING_SALVAGE_FLOOR and not _blueprints_unbuilt():
 			food_system.salvage -= 1
 			deep_wing_salvage += 1
+			if _away_running:
+				_away_report.expansion_stage = deep_wing_stage + 1
+				_away_report.deep_wing_salvage += 1
 		_reconcile_deep_wing()
 
 

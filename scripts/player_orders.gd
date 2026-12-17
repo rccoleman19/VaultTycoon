@@ -5814,43 +5814,61 @@ const AWAY_LINE_STYLES := {
 }
 
 
+func _away_expansion_line(report: Dictionary) -> Array:
+	if bool(report.get("annex_opened", false)):
+		return ["Annex opened · %s moved in" % VaultGame.ANNEX_RESIDENT_NAME, "reward"]
+	var stage := int(report.get("expansion_stage", -1))
+	var meals := int(report.get("expansion_meals", 0))
+	var salvage := int(report.get("annex_salvage", 0)) + int(report.get("deep_wing_salvage", 0))
+	if stage < 0 or (meals == 0 and salvage == 0):
+		return []
+	var project := "Annex"
+	if stage > 0:
+		# The arrival already tells the story of the completed stage.
+		if VaultGame.DEEP_WING_NAMES[stage - 1] in report.get("recruits", []):
+			return []
+		project = "Deep Wing " + VaultGame.deep_wing_numeral(stage - 1)
+	var text := "To " + project
+	if meals > 0:
+		text += " · %d meal%s" % [meals, "" if meals == 1 else "s"]
+	if salvage > 0:
+		text += " · %d salvage" % salvage
+	return [text, "muted"]
+
+
 # [text, style] pairs for the WELCOME BACK card, in order. Only lines that say something: no 0-day or +0 lines.
 func away_summary(report: Dictionary) -> Array:
+	if bool(report.get("rolled_back", false)):
+		return [[AWAY_STEADY_TEXT, "lead"]]
 	var lines: Array = []
 	var days := int(report.get("day_to", 0)) - int(report.get("day_from", 0))
 	var stop := str(report.get("stop", ""))
-	if bool(report.get("rolled_back", false)) or (days <= 0 and stop.is_empty()):
-		var earned := 0 if bool(report.get("rolled_back", false)) else int(report.get("reclaimed_salvage", 0))
-		var recruited: Array = [] if bool(report.get("rolled_back", false)) else report.get("recruits", [])
-		var contracted: Array = [] if bool(report.get("rolled_back", false)) else report.get("contracts", [])
-		var fabricated := 0 if bool(report.get("rolled_back", false)) else int(report.get("fabricated_parts", 0))
-		var fitted := 0 if bool(report.get("rolled_back", false)) else int(report.get("auto_fitted", 0))
-		var signed := 0 if bool(report.get("rolled_back", false)) else int(report.get("contract_salvage", 0))
-		if earned > 0 or not recruited.is_empty() or not contracted.is_empty() or fabricated > 0 or fitted > 0 or signed > 0:
-			# Under a day nothing else is reported, but Reclaimer income and a recruit are real: say so,
-			# never "Nothing changed".
-			lines.append([AWAY_STEADY_EARNED_TEXT, "lead"])
-			if not recruited.is_empty():
-				lines.append([VaultAway.deep_wing_line(recruited), "reward"])
-			if not contracted.is_empty():
-				lines.append([VaultAway.contracts_line(contracted, game.charter_marks), "reward"])
-			if earned > 0:
-				lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
-			if fabricated > 0 or fitted > 0:
-				lines.append([away_parts_line(report), "muted"])
-			return lines
-		lines.append([AWAY_STEADY_TEXT, "lead"])
+	var expansion := _away_expansion_line(report)
+	var recruits: Array = report.get("recruits", [])
+	var contracts: Array = report.get("contracts", [])
+	var earned := int(report.get("reclaimed_salvage", 0))
+	var parts := away_parts_line(report)
+	if days <= 0 and stop.is_empty():
+		if not recruits.is_empty():
+			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
+			if not expansion.is_empty():
+				lines.append(expansion)
+		if not contracts.is_empty():
+			lines.append([VaultAway.contracts_line(contracts, game.charter_marks), "reward"])
+		if earned > 0:
+			lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
+		if not parts.is_empty():
+			lines.append([parts, "muted"])
+		if recruits.is_empty() and not expansion.is_empty():
+			lines.append(expansion)
+		var changed := not lines.is_empty() or int(report.get("contract_salvage", 0)) > 0
+		lines.push_front([AWAY_STEADY_EARNED_TEXT if changed else AWAY_STEADY_TEXT, "lead"])
 		return lines
-	# A paid card spends one row on overtime: the intro shares one row and the milestone subtotal goes.
 	var paid := int(report.get("overtime_salvage", 0)) > 0
+	var subtotal := -1
+	var gains: Array[String] = []
 	if days > 0:
-		if paid:
-			lines.append(["Vault ran %d day%s · Day %d → Day %d" % [days, "" if days == 1 else "s", int(report.day_from), int(report.day_to)], "lead"])
-		else:
-			lines.append(["Your vault ran %d day%s while you were away" % [days, "" if days == 1 else "s"], "lead"])
-			lines.append(["Day %d → Day %d" % [int(report.day_from), int(report.day_to)], "muted"])
 		# Gains read green; a loss reads in the warning tone on its own line, never as a reward.
-		var gains: Array[String] = []
 		var losses: Array[String] = []
 		for pair: Array in [[int(report.get("meals_delta", 0)), "meals"], [int(report.get("salvage_delta", 0)), "salvage"]]:
 			if int(pair[0]) > 0:
@@ -5861,37 +5879,36 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([" · ".join(gains), "reward"])
 		var spent := away_spent_note(report)
 		if losses.size() == 1 and int(report.get("meals_delta", 0)) >= 0 and not spent.is_empty():
-			# Salvage spent on contracts or parts is not a loss: same row, neutral tone.
-			lines.append(["%s · %s" % [losses[0], spent], "muted"])
+			lines.append([_away_spending_row(report, losses[0], spent), "muted"])
 		elif not losses.is_empty():
 			lines.append([" · ".join(losses), "loss"])
-		if int(report.get("reclaimed_salvage", 0)) > 0:
-			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
-		if not away_parts_line(report).is_empty():
-			lines.append([away_parts_line(report), "muted"])
-		var recruits: Array = report.get("recruits", [])
+	var production_start := lines.size()
+	if earned > 0:
+		lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
+	if not parts.is_empty():
+		lines.append([parts, "muted"])
+	# Same-day stops historically only show production and danger. Keep arrivals alongside funding.
+	var funded_wing := int(report.get("expansion_meals", 0)) > 0 or int(report.get("deep_wing_salvage", 0)) > 0
+	if days > 0 or not expansion.is_empty() or funded_wing:
 		if not recruits.is_empty():
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
-		var contracts: Array = report.get("contracts", [])
+		if not expansion.is_empty():
+			lines.append(expansion)
 		if not contracts.is_empty():
 			lines.append([VaultAway.contracts_line(contracts, game.charter_marks), "reward"])
+	if days > 0:
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
 			lines.append([away_claims_line(claims), "claims"])
 			# Only worth a line when the Annex trickle or haul makes the salvage line differ from the caches.
 			if not paid and int(report.get("claimed_salvage", 0)) != int(report.get("salvage_delta", 0)):
+				subtotal = lines.size()
 				lines.append(["of which milestones +%d salvage" % int(report.claimed_salvage), "muted"])
 		if stop.is_empty():
 			if bool(report.get("all_steady", false)):
 				lines.append(["The crew are doing well", "body"])
 			else:
 				lines.append(["Lowest mood: %s %d" % [str(report.get("lowest_name", "")), int(report.get("lowest_mood", 0))], "body"])
-	if days <= 0 and not stop.is_empty():
-		# A same-day danger stop skips both branches above; its income, parts and fits are still real.
-		if int(report.get("reclaimed_salvage", 0)) > 0:
-			lines.append(["Reclaimers earned +%d salvage" % int(report.reclaimed_salvage), "muted"])
-		if not away_parts_line(report).is_empty():
-			lines.append([away_parts_line(report), "muted"])
 	if not stop.is_empty():
 		var day := int(report.get("day_to", 0))
 		# The fact and the advice are separate rows, so the advice never wraps "Next." onto a row alone.
@@ -5906,7 +5923,63 @@ func away_summary(report: Dictionary) -> Array:
 		# A guard stop forfeits overtime the vault was earning; say why instead of the cap rule.
 		var forfeited := not stop.is_empty() and int(report.get("reclaimed_salvage", 0)) > 0
 		lines.append([AWAY_NO_OVERTIME_TEXT if forfeited else AWAY_CAP_TEXT, "hint"])
+	if days > 0:
+		var duration := "%d day%s" % [days, "" if days == 1 else "s"]
+		var span := "Day %d → Day %d" % [int(report.day_from), int(report.day_to)]
+		# Overtime already uses a single intro. Only an added expansion row can
+		# trigger further cuts, even when a legacy summary exceeds the label count.
+		var compact := not expansion.is_empty() and lines.size() + 2 > AWAY_CARD_LINES
+		if compact:
+			if lines.size() + 1 > AWAY_CARD_LINES and subtotal >= 0:
+				lines.remove_at(subtotal)
+			if lines.size() + 1 > AWAY_CARD_LINES:
+				_compact_away_production(lines, production_start, gains, earned, report)
+		if paid or compact:
+			lines.push_front(["Vault ran %s · %s" % [duration, span], "lead"])
+		else:
+			lines.push_front([span, "muted"])
+			lines.push_front(["Your vault ran %s while you were away" % duration, "lead"])
 	return lines
+
+
+# A crowded stop can still need two slots after the compact intro and subtotal cut.
+# Fold production together, including the gain only if needed. Keep warnings separate.
+func _compact_away_production(lines: Array, start: int, gains: Array[String], earned: int, report: Dictionary) -> void:
+	var pieces: Array[String] = []
+	if earned > 0:
+		pieces.append("Reclaimers +%d" % earned)
+		lines.remove_at(start)
+	var made := int(report.get("fabricated_parts", 0))
+	var fitted := int(report.get("auto_fitted", 0))
+	if made > 0 or fitted > 0:
+		lines.remove_at(start)
+		if made > 0:
+			pieces.append("+%d part%s" % [made, "" if made == 1 else "s"])
+		if fitted > 0:
+			pieces.append("%d Mk III fitted" % fitted)
+	if lines.size() + 2 > AWAY_CARD_LINES and not gains.is_empty():
+		pieces.push_front(" · ".join(gains))
+		lines.remove_at(0)
+		start -= 1
+	lines.insert(start, [" · ".join(pieces), "muted"])
+
+
+# Keep both the net salvage change and the total paid, even for synthetic four-source rows.
+func _away_spending_row(report: Dictionary, loss: String, spent: String) -> String:
+	var row := "%s · %s" % [loss, spent]
+	if int(report.get("annex_salvage", 0)) == 0 and int(report.get("deep_wing_salvage", 0)) == 0:
+		return row
+	var size := int(AWAY_LINE_STYLES.muted[0])
+	var short := row.replace(" the ", " ").replace(" and ", ", ").replace(" spent on ", " to ")
+	var totals := "%s · %s spent" % [loss, spent.get_slice(" ", 0)]
+	for form: String in [row, short, totals]:
+		for candidate: String in [form, form.replace(" salvage", " salv.")]:
+			if ThemeDB.fallback_font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= AWAY_CONTENT_WIDTH:
+				return candidate
+	# Even two 19-digit amounts fit above in the card font.
+	var fallback := loss + " · expansion spending"
+	assert(ThemeDB.fallback_font.get_string_size(fallback, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= AWAY_CONTENT_WIDTH)
+	return fallback
 
 
 # "Overtime 5h 0m · Reclaimers +N salvage"; drops "Reclaimers " only if the row would not fit on one line.
@@ -5934,11 +6007,24 @@ func away_parts_line(report: Dictionary) -> String:
 func away_spent_note(report: Dictionary) -> String:
 	var on_contracts := int(report.get("contract_salvage", 0))
 	var on_parts := int(report.get("fabricator_salvage", 0))
+	var annex := int(report.get("annex_salvage", 0))
+	var deep := int(report.get("deep_wing_salvage", 0))
+	var total := on_contracts + on_parts + annex + deep
 	var delta := int(report.get("salvage_delta", 0))
-	if delta >= 0 or on_contracts + on_parts < -delta:
+	if delta >= 0 or total < -delta:
 		return ""
-	var what := "contracts and parts" if on_contracts > 0 and on_parts > 0 else "contracts" if on_contracts > 0 else "parts"
-	return "%d spent on %s" % [on_contracts + on_parts, what]
+	var sources: Array[String] = []
+	if on_contracts > 0:
+		sources.append("contracts")
+	if on_parts > 0:
+		sources.append("parts")
+	if annex > 0:
+		sources.append("the Annex")
+	if deep > 0:
+		sources.append("the Deep Wing")
+	var last: String = sources.pop_back()
+	var what := last if sources.is_empty() else ", ".join(sources) + " and " + last
+	return "%d spent on %s" % [total, what]
 
 
 # Every claim on one line: up to three titles, fewer if they would wrap, the rest as "+K more".

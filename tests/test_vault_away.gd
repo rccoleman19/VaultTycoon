@@ -182,6 +182,7 @@ func _test_empty_away_report() -> void:
 		"lowest_mood": 0, "lowest_name": "", "all_steady": false,
 		"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": false,
 		"overtime_seconds": 0, "overtime_salvage": 0,
+		"expansion_stage": -1, "expansion_meals": 0, "annex_salvage": 0, "deep_wing_salvage": 0, "annex_opened": false,
 	}
 	var report := VaultAway.empty_report()
 	_assert_variants_equal(expected, report, "the report has exactly the specified keys and zero or empty defaults")
