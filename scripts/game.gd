@@ -2714,7 +2714,11 @@ func _issue_drafted_move(resident: VaultResident, cell: Vector2i) -> bool:
 
 func _input(event: InputEvent) -> void:
 	# M mutes everywhere: briefing, ledger, breach modal, WELCOME BACK. A held key never repeats it.
-	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_M and vault_audio != null:
+	if (
+		event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M
+		and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed
+		and vault_audio != null
+	):
 		vault_audio.toggle_mute()
 		get_viewport().set_input_as_handled()
 		return

@@ -17,6 +17,11 @@ func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	_dir = "user://test_vault_audio_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir))
+	# A process can only quit once. Run either shutdown path alone with -- --audio-free or -- --audio-attached.
+	var args := OS.get_cmdline_user_args()
+	if "--audio-free" in args or "--audio-attached" in args:
+		_shutdown_probe("--audio-free" in args)
+		return
 	await _run_frame_case("vault_audio_signal_cue_mapping", _test_signal_mapping)
 	await _run_frame_case("vault_audio_failed_and_cook_placement_silent", _test_placement)
 	await _run_frame_case("vault_audio_away_replay_and_rollback_silent", _test_away_silent)
@@ -27,8 +32,50 @@ func _run() -> void:
 	await _run_frame_case("vault_audio_deterministic_synthesis", _test_synthesis)
 	await _run_frame_case("vault_audio_global_rng_untouched", _test_rng_untouched)
 	await _run_frame_case("vault_audio_late_button_and_ledger_select_click_once", _test_clicks)
+	await _run_frame_case("vault_audio_teardown", _test_teardown)
+	_shutdown_probe(false)
+
+
+func _shutdown_probe(free_first: bool) -> void:
+	var game := _spawn_game()
+	game.set_process(false)
+	var audio := _arm(game)
 	_remove_dir()
+	_assert_true(audio.play_cue("win") and audio.voices[1].playing, "active playback before shutdown")
+	if free_first:
+		_dispose(game)
 	_finish_suite("VAULT AUDIO")
+
+
+func _test_teardown() -> void:
+	for index in 3:
+		var instance := _spawn_game()
+		_assert_true(_arm(instance).play_cue("win"), "play before teardown %d" % index)
+		_dispose(instance)
+	var drains := 0
+	for connection: Dictionary in root.tree_exiting.get_connections():
+		if connection.callable == Callable(VaultAudio, &"_drain_on_shutdown"):
+			drains += 1
+	_assert_equal(drains, 1, "exactly one shutdown drain survives repeated game disposal")
+	var game := _spawn_game()
+	var audio := _arm(game)
+	var parent := audio.get_parent()
+	_assert_true(audio.play_cue("alarm"), "play before removal")
+	var start := Time.get_ticks_usec()
+	parent.remove_child(audio)
+	var elapsed := Time.get_ticks_usec() - start
+	_assert_true(elapsed < 50000, "ordinary removal took %d us" % elapsed)
+	_assert_true(audio._streams.is_empty() and audio.voices[1].stream == null and not audio.voices[1].playing, "removal releases playback")
+	parent.add_child(audio)
+	_assert_true(audio.play_cue("win"), "play before reparent")
+	var target := Node.new()
+	game.add_child(target)
+	start = Time.get_ticks_usec()
+	audio.reparent(target)
+	elapsed = Time.get_ticks_usec() - start
+	_assert_true(elapsed < 50000, "reparent took %d us" % elapsed)
+	_assert_true(audio._streams.is_empty() and audio.voices[2].stream == null, "reparent releases playback")
+	_dispose(game)
 
 
 func _remove_dir() -> void:
@@ -350,6 +397,21 @@ func _test_mute_and_prefs() -> void:
 	var cfg := ConfigFile.new()
 	_assert_equal(cfg.load(prefs), OK, "the prefs file is readable")
 	_assert_equal([cfg.get_value("audio", "muted", null), cfg.get_value(VaultGame.IDLE_START_PREFS_SECTION, "dismissed", null)], [true, true], "[audio] muted saved, idle-start kept")
+	var release := _key_m()
+	release.pressed = false
+	var ignored := [release, _key_m(true)]
+	for mask in range(1, 16):
+		var event := _key_m()
+		event.ctrl_pressed = bool(mask & 1)
+		event.alt_pressed = bool(mask & 2)
+		event.shift_pressed = bool(mask & 4)
+		event.meta_pressed = bool(mask & 8)
+		ignored.append(event)
+	for event: InputEventKey in ignored:
+		game._input(event)
+		var saved := ConfigFile.new()
+		_assert_equal(saved.load(prefs), OK, "read prefs after %s" % event)
+		_assert_equal([audio.muted, button.text, saved.get_value("audio", "muted", null)], [true, "SOUND OFF", true], "release, modified or echo M leaves mute unchanged: %s" % event)
 	_tick(100)
 	_assert_false(audio.play_cue("win"), "a muted cue does not play")
 	_assert_equal(audio.cue_log.back(), {"cue": "win", "voice": -1, "muted": true}, "a muted cue is logged muted")

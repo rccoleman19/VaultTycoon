@@ -312,7 +312,23 @@ func _test_rows_sort_and_marks() -> void:
 	orders.step_ledger_page(1)
 	rows = _row_texts(game)
 	_assert_equal(rows[0], "07-0F00 · — · DAY 30", "no grade reads — (null stays distinct from 1)")
-	_assert_equal(rows[1], "05-0100 · — · DAY 40 · DAY 40 · 06:00", "a loss best: DAY d · hh:mm with best_line's clock")
+	_assert_equal(rows[1], "05-0100 · — · DAY 40 · BEST 06:00", "a same-day loss shows the best clock without repeating the day")
+	var loss := {"key": "05-0100", "record": wings["05-0100"]}
+	var run: Dictionary = orders._ledger_snapshot.best[loss.key]
+	run.day = 39
+	_assert_equal(orders.ledger_row_text(loss, false), "05-0100 · — · DAY 40 · DAY 39 · 06:00", "different days keep both day numbers")
+	run.day = 40
+	run.won = true
+	_assert_equal(orders.ledger_row_text(loss, false), "05-0100 · — · DAY 40 · WIN 2 alive", "a same-day win keeps the survivor count")
+	run.won = false
+	orders._ledger_snapshot.best_on = false
+	_assert_equal(orders.ledger_row_text(loss, false), "05-0100 · — · DAY 40", "best display disabled")
+	orders._ledger_snapshot.best_on = true
+	_assert_equal(orders.ledger_row_text({"key": "07-0F00", "record": wings["07-0F00"]}, false), "07-0F00 · — · DAY 30", "missing best adds nothing")
+	var wide := Label.new()
+	wide.add_theme_font_size_override("font_size", 32)
+	_assert_equal(orders._fitted_ledger_row_text(wide, loss, true), "05-0100 · — · DAY 40 · ON DECK", "overflow drops only the BEST segment")
+	wide.free()
 	orders.step_ledger_page(-1)
 	var on_deck := _row_for(game, "07-0777")
 	var same_seed := _row_for(game, "06-0777")

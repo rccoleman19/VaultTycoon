@@ -5332,7 +5332,11 @@ func ledger_row_text(entry: Dictionary, on_deck: bool, with_best := true) -> Str
 		parts.append("ANNEX")
 	var best: Dictionary = _ledger_snapshot.get("best", {})
 	if with_best and bool(_ledger_snapshot.get("best_on", false)) and best.has(entry.key):
-		parts.append(ledger_best_text(best[entry.key]))
+		var run: Dictionary = best[entry.key]
+		if not bool(run.won) and int(run.day) == int(record.best_day):
+			parts.append("BEST %s" % best_clock(float(run.elapsed)))
+		else:
+			parts.append(ledger_best_text(run))
 	if on_deck:
 		parts.append("ON DECK")
 	return " · ".join(parts)
@@ -5919,7 +5923,12 @@ func _on_away_finished(report: Dictionary) -> void:
 		line.text = str(lines[index][0]) if shown else ""
 		if shown:
 			var style: Array = AWAY_LINE_STYLES[lines[index][1]]
-			line.add_theme_font_size_override("font_size", int(style[0]))
+			var font_size := int(style[0])
+			if line.text.begins_with("Contracts done · ") and line.text.contains(" Prime mark"):
+				var font := line.get_theme_font("font")
+				while font_size > 1 and font.get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > AWAY_CONTENT_WIDTH:
+					font_size -= 1
+			line.add_theme_font_size_override("font_size", font_size)
 			line.add_theme_color_override("font_color", style[1])
 	away_button_row.visible = true
 	_show_away_card()

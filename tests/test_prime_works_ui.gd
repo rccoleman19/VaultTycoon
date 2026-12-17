@@ -551,6 +551,17 @@ func _test_next() -> void:
 	_dispose(mile)
 
 
+func _assert_contract_fit(label: Label, branch: String) -> void:
+	var width := _text_width(label, label.text)
+	var size := label.get_theme_font_size("font_size")
+	print("WELCOME BACK %s width %.0f font %d  %s" % [branch, width, size, label.text])
+	_assert_true(width <= 466.0 and width <= label.size.x + 0.5, "the contracts line fits the card")
+	_assert_equal(label.get_line_count(), 1, "contracts stay on one line after layout")
+	_assert_equal(label.get_theme_color("font_color"), Color("75d4b4"), "contracts keep the reward colour")
+	var font := label.get_theme_font("font")
+	_assert_true(size == 16 or (size < 16 and font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size + 1).x > 466.0), "use the largest fitting reward font")
+
+
 func _test_welcome_status() -> void:
 	var game := _prime(4)
 	for kind: int in [VaultBuilding.Kind.GENERATOR, VaultBuilding.Kind.GROW_TRAY, VaultBuilding.Kind.GROW_TRAY, VaultBuilding.Kind.KITCHEN]:
@@ -568,8 +579,22 @@ func _test_welcome_status() -> void:
 	for label: Label in game.player_orders.find_children("*", "Label", true, false):
 		if label.is_visible_in_tree() and label.text == "Contracts done · 5 · rank 5 VAULT PRIME ★1 · +1 Prime mark":
 			found = true
-			_assert_true(_text_width(label, label.text) <= label.size.x + 0.5 or label.autowrap_mode != TextServer.AUTOWRAP_OFF, "the WELCOME BACK line fits")
+			_assert_contract_fit(label, "replay")
 	_assert_true(found, "WELCOME BACK shows '... · +1 Prime mark'")
+	for days in [0, 1]:
+		for sample_case: Array in [[[5], 0], [[5, 6], 0], [[7, 8], 0], [[11, 12], 0], [[5], 2], [[4], 0]]:
+			var contracts: Array = sample_case[0]
+			game.charter_marks = sample_case[1]
+			var sample := {"day_from": 9, "day_to": 9 + days, "contracts": contracts}
+			game.away_finished.emit(sample)
+			await _layout()
+			var expected := VaultAway.contracts_line(contracts, game.charter_marks)
+			var shown := false
+			for line: Label in game.player_orders.away_lines:
+				if line.is_visible_in_tree() and line.text == expected:
+					shown = true
+					_assert_contract_fit(line, "days=%d" % days)
+			_assert_true(shown, "visible verbatim contracts line: %s" % expected)
 	_dispose(game)
 	var ten := _ten()
 	ten.contracts_done = 12

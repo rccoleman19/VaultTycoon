@@ -92,6 +92,10 @@ func _init() -> void:
 
 func setup(game_node: VaultGame) -> void:
 	game = game_node
+	var root := get_tree().root
+	var drain := Callable(get_script(), &"_drain_on_shutdown")
+	if not root.tree_exiting.is_connected(drain):
+		root.tree_exiting.connect(drain)
 	for index in VOICE_COUNT:
 		var player := AudioStreamPlayer.new()
 		player.name = "Voice%d" % index
@@ -186,7 +190,10 @@ func _exit_tree() -> void:
 		player.stop()
 		player.stream = null
 	_streams.clear()
-	# The audio thread frees a stopped playback on its next mix; give it that moment before shutdown.
+
+
+# Children have already stopped their voices. Allow a final mix even if every VaultAudio was freed.
+static func _drain_on_shutdown() -> void:
 	OS.delay_msec(100)
 
 
