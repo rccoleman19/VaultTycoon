@@ -243,6 +243,7 @@ var outcome_text: Label
 var outcome_grade: Label
 var outcome_record: Label
 var outcome_best: Label
+var outcome_goal_label: Label
 var outcome_resume_button: Button
 var outcome_retry_button: Button
 var outcome_retry_reason: Label
@@ -1359,6 +1360,15 @@ func _build_outcome() -> void:
 	outcome_invested.add_theme_color_override("font_color", Color("efc56b"))
 	outcome_invested.visible = false
 	content.add_child(outcome_invested)
+	outcome_goal_label = Label.new()
+	outcome_goal_label.name = "OutcomeGoal"
+	outcome_goal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	outcome_goal_label.focus_mode = Control.FOCUS_NONE
+	outcome_goal_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outcome_goal_label.add_theme_font_size_override("font_size", 14)
+	outcome_goal_label.add_theme_color_override("font_color", Color("75d4b4"))
+	outcome_goal_label.visible = false
+	content.add_child(outcome_goal_label)
 	var row := HBoxContainer.new()
 	_outcome_legacy_row = row
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -6242,7 +6252,8 @@ func show_outcome(won: bool, survivors: int) -> void:
 		]
 	outcome_best.text = best_line(true)
 	outcome_best.visible = not outcome_best.text.is_empty()
-	outcome_record.text = record_line(won)
+	var current := _outcome_record()
+	outcome_record.text = record_line(won, current)
 	outcome_record.visible = not resumable and not outcome_record.text.is_empty()
 	if not won and not resumable and outcome_best.visible:
 		var record_first_line := outcome_record.text.get_slice("\n", 0)
@@ -6254,6 +6265,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 			outcome_best.text += outcome_record.text.substr(unlock_start)
 		outcome_record.visible = false
 	_show_keep_running_button(won)
+	_show_outcome_goal(won, current)
 	if resumable:
 		for button: Button in [outcome_resume_button, outcome_retry_button]:
 			var other := outcome_retry_button if button == outcome_resume_button and not outcome_retry_button.disabled else outcome_resume_button
@@ -6275,17 +6287,70 @@ func show_outcome(won: bool, survivors: int) -> void:
 				break
 
 
+func _outcome_record() -> Dictionary:
+	if not game.records_enabled():
+		return {}
+	if not game.finish_record.is_empty():
+		return game.finish_record.current
+	return game.wing_records().get_record(game.wing_seed, game.sublevel)
+
+
+static func outcome_goal_text(record: Dictionary, relay_unlocked: bool, kind: String, keep_running_offered: bool) -> String:
+	if record.is_empty():
+		return ""
+	var day := int(record.best_day)
+	if kind == "loss":
+		if record.ever_won:
+			return "NEXT GOAL · REPLAY WING · Win this wing again"
+		if day < DayCycle.DAYS_TO_SURVIVE:
+			return "NEXT GOAL · REPLAY WING · Reach Day %d" % (day + 1)
+		return "NEXT GOAL · REPLAY WING · Win the seven-day shift"
+	if kind != "win" or record.best_stars == null:
+		return ""
+	var full_marks := int(record.best_stars) == 3
+	if not record.annex:
+		if not keep_running_offered:
+			return ""
+		if full_marks and not relay_unlocked:
+			return "NEXT GOAL · KEEP RUNNING · Open the Annex for RELAY LUMEN"
+		return "NEXT GOAL · KEEP RUNNING · Open the Annex to welcome Eko"
+	if not full_marks:
+		if relay_unlocked:
+			return "NEXT GOAL · REPLAY WING · Aim for a ★★★ crew rating"
+		return "NEXT GOAL · REPLAY WING · Earn ★★★ for RELAY LUMEN"
+	if not keep_running_offered or day >= WingRecords.MAX_DAY:
+		return ""
+	return "NEXT GOAL · KEEP RUNNING · Beat Day %d" % day
+
+
+func _show_outcome_goal(won: bool, current: Dictionary) -> void:
+	_clear_outcome_goal()
+	if current.is_empty() or not game.ended or game.keep_running or game.away_active():
+		return
+	if game.outcome != ("win" if won else "loss"):
+		return
+	var records := game.wing_records()
+	# A fresh finish can outlive its sidecar. Only offer goals for a still-readable wing.
+	if not game.finish_record.is_empty() and records.get_record(game.wing_seed, game.sublevel).is_empty():
+		return
+	var relay := records.has_annex_badge_with_stars(VaultGame.RELAY_LUMEN_STARS)
+	outcome_goal_label.text = outcome_goal_text(current, relay, game.outcome, keep_running_button.visible)
+	outcome_goal_label.visible = not outcome_goal_label.text.is_empty()
+
+
+func _clear_outcome_goal() -> void:
+	outcome_goal_label.text = ""
+	outcome_goal_label.visible = false
+
+
 # Records + ladder C3: the wing's record under the crew rating. A win shows the best grade, a loss
 # the furthest day; NEW RECORD only right after the finish that raised it (a LOAD shows the plain
 # record). Empty for seed 0, in tests without an injected store, and with no record.
-func record_line(won: bool) -> String:
-	if not game.records_enabled():
-		return ""
-	var fresh: bool = not game.finish_record.is_empty()
-	var current: Dictionary = game.finish_record.current if fresh else game.wing_records().get_record(game.wing_seed, game.sublevel)
-	var previous: Dictionary = game.finish_record.previous if fresh else {}
+func record_line(won: bool, current: Dictionary = _outcome_record()) -> String:
 	if current.is_empty():
 		return ""
+	var fresh: bool = not game.finish_record.is_empty()
+	var previous: Dictionary = game.finish_record.previous if fresh else {}
 	var text := ""
 	var raised := false
 	if won:
@@ -6419,6 +6484,7 @@ func format_loss_cause(counts: Array[int]) -> String:
 
 func hide_outcome() -> void:
 	if outcome_panel != null:
+		_clear_outcome_goal()
 		var focus_owner := get_viewport().gui_get_focus_owner()
 		if focus_owner != null and outcome_panel.is_ancestor_of(focus_owner):
 			focus_owner.release_focus()
