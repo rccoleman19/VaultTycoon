@@ -8004,6 +8004,14 @@ func keep_running_default_step() -> Dictionary:
 				var action := _expansion_step(ExpansionMode.DATED)
 				if not action.is_empty():
 					return action
+			elif id == "steady" and game.get_alive_count() > 0 and game.get_alive_count() < VaultMilestones.STEADY_MIN_ALIVE:
+				var action := _expansion_step(ExpansionMode.DATED)
+				if not action.is_empty():
+					return action
+				if game.deep_wing_available():
+					return {"text": DEEP_WING_TEXT.next, "tool": "select"}
+				if game.deep_wing_active:
+					return {"text": DEEP_WING_TEXT.funding_next, "tool": "select"}
 			var next_text := str(status.get("next_text", ""))
 			if not next_text.is_empty():
 				return {"text": next_text, "tool": "select"}
@@ -8939,7 +8947,7 @@ func _refresh_milestones() -> void:
 	var total := int(status.total_fixed)
 	var header := "MILESTONES · %d/%d" % [claimed, total]
 	var progress := float(claimed) / float(total)
-	if claimed == total:
+	if str(status.next_id) == VaultMilestones.ANNIVERSARY:
 		var days_left := maxi(0, int(status.anniversary_day) - game.keep_running_day())
 		header += " · ANNIV in %dd" % days_left
 		progress = 1.0 - clampf(float(days_left) / float(VaultMilestones.ANNIVERSARY_EVERY), 0.0, 1.0)

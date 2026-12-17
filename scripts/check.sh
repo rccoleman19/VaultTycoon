@@ -105,6 +105,7 @@ run_godot_check actionable-next --script res://tests/test_actionable_next.gd
 run_godot_check vault-away --script res://tests/test_vault_away.gd
 run_godot_check away-game --script res://tests/test_away_game.gd
 run_godot_check away-expansion --script res://tests/test_away_expansion.gd
+run_godot_check steady-crew-honesty --script res://tests/test_steady_crew_honesty.gd
 run_godot_check away-save --script res://tests/test_away_save.gd
 run_godot_check away-ui --script res://tests/test_away_ui.gd
 run_godot_check polish-game --script res://tests/test_polish_game.gd

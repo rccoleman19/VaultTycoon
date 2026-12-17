@@ -75,10 +75,20 @@ static func title_for(id: String) -> String:
 	return str(TITLES.get(id, ""))
 
 
-static func next_id(claimed: Array) -> String:
+static func _under_crewed(alive: int) -> bool:
+	return alive > 0 and alive < STEADY_MIN_ALIVE
+
+
+static func next_id(claimed: Array, snapshot: Dictionary = {}) -> String:
 	for id: String in IDS:
-		if id not in claimed:
-			return id
+		if id in claimed:
+			continue
+		if id == "steady" and snapshot.has("recruits_left"):
+			var alive := int(snapshot.get("alive", 0))
+			var recruits_left := maxi(0, int(snapshot.get("recruits_left", 0)))
+			if _under_crewed(alive) and alive + recruits_left < STEADY_MIN_ALIVE:
+				continue
+		return id
 	return ANNIVERSARY
 
 
@@ -90,12 +100,15 @@ static func goal_text(id: String, snapshot: Dictionary) -> String:
 		"fed":
 			return "WELL FED · share a feast · +10 salvage"
 		"steady":
+			var alive := int(snapshot.get("alive", 0))
+			if _under_crewed(alive):
+				return "STEADY CREW · %d/4 crew\nMood 70+ · +15 salvage" % alive
 			var ready := 0
 			var moods: Array = snapshot.get("moods", [])
 			for mood: float in moods:
 				if mood >= STEADY_MOOD:
 					ready += 1
-			return "STEADY CREW · mood 70+ · %d/%d · +15 salvage" % [ready, int(snapshot.get("alive", 0))]
+			return "STEADY CREW · mood 70+ · %d/%d · +15 salvage" % [ready, alive]
 	if id not in DAY_THRESHOLDS and id != ANNIVERSARY:
 		return ""
 	var target := anniversary_day(int(snapshot.get("anniversaries", 0))) if id == ANNIVERSARY else int(DAY_THRESHOLDS[id])
@@ -112,6 +125,8 @@ static func next_text(id: String, snapshot: Dictionary, feast_threshold: int) ->
 		"fed":
 			return "Next: YOU keep %d+ meals · THEY share a feast" % feast_threshold
 		"steady":
+			if _under_crewed(int(snapshot.get("alive", 0))):
+				return "Next: YOU open a Deep Wing · THEY bring crew to 4"
 			return "Next: YOU lift crew mood to 70+ · +15 salvage"
 	if id in DAY_THRESHOLDS:
 		return "Next: YOU hold the vault to Day %d · +%d salvage" % [int(DAY_THRESHOLDS[id]), reward_for(id)]

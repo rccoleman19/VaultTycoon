@@ -3022,6 +3022,7 @@ func _on_resident_died(resident: VaultResident) -> void:
 		_finish_loss()
 	else:
 		_finish_death()
+	_refresh_milestone_status()
 
 
 func _finish_death() -> void:
@@ -3060,6 +3061,7 @@ func resume_after_death() -> bool:
 	ended = false
 	death_recap = {}
 	user_paused = false
+	_refresh_milestone_status()
 	player_orders.hide_outcome()
 	status_message = "Shift resumed. Protect the surviving residents."
 	status_message_left = 5.0
@@ -3521,6 +3523,7 @@ func _milestone_snapshot(feast_fired := false) -> Dictionary:
 		"has_med": get_completed_building_count(VaultBuilding.Kind.MEDICAL_BED) > 0,
 		"moods": moods,
 		"alive": get_alive_count(),
+		"recruits_left": maxi(0, deep_wing_stages() - deep_wing_stage),
 		"feast_fired": feast_fired,
 		"claimed": milestone_claimed_ids.duplicate(),
 		"anniversaries": milestone_anniversaries,
@@ -3557,7 +3560,7 @@ func _refresh_milestone_status() -> void:
 		_milestone_status = {}
 		return
 	var snapshot := _milestone_snapshot()
-	var id := VaultMilestones.next_id(milestone_claimed_ids)
+	var id := VaultMilestones.next_id(milestone_claimed_ids, snapshot)
 	var anniversary := VaultMilestones.anniversary_day(milestone_anniversaries)
 	var progress := "%d/6" % milestone_claimed_ids.size()
 	if id == VaultMilestones.ANNIVERSARY:
@@ -4098,7 +4101,10 @@ func annex_progress() -> float:
 func set_annex_reserve(value: int) -> void:
 	if away_active():
 		return
+	var previous := annex_reserve
 	annex_reserve = clampi(value - value % ANNEX_RESERVE_STEP, ANNEX_RESERVE_MIN, ANNEX_RESERVE_MAX)
+	if annex_reserve != previous:
+		_refresh_milestone_status()
 
 
 func _annex_crew_hungry() -> bool:
@@ -4422,6 +4428,8 @@ func _reconcile_deep_wing() -> void:
 	deep_wing_active = false
 	deep_wing_meals = 0
 	deep_wing_salvage = 0
+	# The completed stage can no longer supply a future recruit, even on reconciliation.
+	_refresh_milestone_status()
 	_deep_wing_room_noted = 0
 	_deep_wing_air_noted = false
 
