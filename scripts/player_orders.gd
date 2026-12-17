@@ -7912,7 +7912,13 @@ func keep_running_default_step() -> Dictionary:
 		return {"text": ANNEX_TEXT.next, "tool": "select"}
 	if game.annex_done:
 		if game.milestones_active():
-			var next_text := str(game.milestone_status().get("next_text", ""))
+			var status := game.milestone_status()
+			var id := str(status.get("next_id", ""))
+			if id in VaultMilestones.DAY_THRESHOLDS or id == VaultMilestones.ANNIVERSARY:
+				var action := _expansion_step(ExpansionMode.DATED)
+				if not action.is_empty():
+					return action
+			var next_text := str(status.get("next_text", ""))
 			if not next_text.is_empty():
 				return {"text": next_text, "tool": "select"}
 		return reclaimer_next_step()
@@ -7936,24 +7942,31 @@ const RECLAIMER_NEXT := {
 }
 
 
-# actionable_only: {} when there is nothing for the player to do about Reclaimers right now.
+enum ExpansionMode { FULL, ANNEX, DATED }
+
+
 func reclaimer_next_step(actionable_only := false) -> Dictionary:
+	return _expansion_step(ExpansionMode.ANNEX if actionable_only else ExpansionMode.FULL)
+
+
+# The Annex only yields to Reclaimer steps. A dated goal yields to any expansion action,
+# but keeps its countdown over passive updates and an unaffordable first Reclaimer.
+func _expansion_step(mode: ExpansionMode) -> Dictionary:
 	var count := game.get_reclaimer_count()
-	if count <= 0:
+	var cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER])
+	if count <= 0 and (mode != ExpansionMode.DATED or game.food_plan_spendable() >= cost):
 		return {"text": RECLAIMER_NEXT.first, "tool": RECLAIM_TOOL}
 	var power_step := _reclaimer_power_step()
 	if not power_step.is_empty():
 		return power_step
-	var cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER])
 	var cap := game.reclaimer_cap()
-	if count < cap and game.food_plan_spendable() >= cost:
+	if count > 0 and count < cap and game.food_plan_spendable() >= cost:
 		return {"text": RECLAIMER_NEXT.more % [count + 1, cap], "tool": RECLAIM_TOOL}
-	if actionable_only:
+	if mode == ExpansionMode.ANNEX:
 		return {}
-	# Spec (b): the calm fallback at the full return with all four Reclaimers built.
 	if count >= cap and game.deep_wing_available():
 		return {"text": DEEP_WING_TEXT.next, "tool": "select"}
-	if game.annex_done and game.deep_wing_active:
+	if mode == ExpansionMode.FULL and game.annex_done and game.deep_wing_active:
 		return {"text": DEEP_WING_TEXT.funding_next, "tool": "select"}
 	# Contracts (slice 4) take over only this calm fallback.
 	if game.contracts_unlocked() and not game.ended:
@@ -7966,17 +7979,19 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 			return fab_step
 		var n := game.contract_number()
 		if game.contract_active:
-			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"}
+			return {"text": CONTRACT_TEXT.running_next % n, "tool": "select"} if mode == ExpansionMode.FULL else {}
 		var reason := game.contract_signable()
 		if reason == "":
 			return {"text": CONTRACT_TEXT.sign_next % n, "tool": "select"}
+		if mode == ExpansionMode.DATED:
+			return {}
 		if reason == "meals":
 			return {"text": CONTRACT_TEXT.meals_next % [game.contract_meals_floor(), n], "tool": "select"}
 		if reason == "blueprint" or reason == "hungry":
 			return {"text": CONTRACT_TEXT[reason + "_next"] % n, "tool": "select"}
 		if game.contracts_done < VaultGame.CONTRACT_MAX_DONE:
 			return {"text": CONTRACT_TEXT.short_next % n, "tool": "select"}
-	return {"text": RECLAIMER_NEXT.full, "tool": "select"}
+	return {"text": RECLAIMER_NEXT.full, "tool": "select"} if mode == ExpansionMode.FULL else {}
 
 
 const FABRICATOR_NEXT := {

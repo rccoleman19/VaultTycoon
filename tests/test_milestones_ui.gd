@@ -232,6 +232,9 @@ func _test_milestone_fit() -> void:
 	ids.append(MILESTONES.ANNIVERSARY)
 	for index in ids.size():
 		var id := ids[index]
+		var salvage := game.food_system.salvage
+		if id in MILESTONES.DAY_THRESHOLDS or id == MILESTONES.ANNIVERSARY:
+			game.food_system.salvage = int(VaultBuilding.COSTS[VaultBuilding.Kind.RECLAIMER]) - 1
 		orders.refresh()
 		await _layout()
 		_assert_equal(root.get_visible_rect().size, Vector2(1280, 720), "fits use the real design viewport")
@@ -245,6 +248,7 @@ func _test_milestone_fit() -> void:
 		_assert_equal(orders.objective_label.text, expected_next, "%s reaches the actual Next label" % id)
 		_assert_equal(orders.keep_running_default_step().text, expected_next, "%s default names its goal" % id)
 		_assert_true(expected_next != PlayerOrders.RECLAIMER_NEXT.first, "%s replaces the Reclaimer fallback while active" % id)
+		game.food_system.salvage = salvage
 		if index < 6:
 			_assert_approximately(orders.milestones_progress.value / orders.milestones_progress.max_value, float(index) / 6.0, 0.001, "%s bar shows fixed claims out of six" % id)
 		else:

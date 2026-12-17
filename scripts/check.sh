@@ -101,6 +101,7 @@ run_godot_check vault-milestones --script res://tests/test_vault_milestones.gd
 run_godot_check milestones-game --script res://tests/test_milestones_game.gd
 run_godot_check milestones-save --script res://tests/test_milestones_save.gd
 run_godot_check milestones-ui --script res://tests/test_milestones_ui.gd
+run_godot_check actionable-next --script res://tests/test_actionable_next.gd
 run_godot_check vault-away --script res://tests/test_vault_away.gd
 run_godot_check away-game --script res://tests/test_away_game.gd
 run_godot_check away-save --script res://tests/test_away_save.gd
