@@ -57,13 +57,35 @@ static func evaluate(snapshot: Dictionary) -> String:
 				if day >= int(DAY_THRESHOLDS[id]):
 					return id
 	# Fixed goals take priority, but an unmet goal does not block an anniversary.
-	if day >= anniversary_day(int(snapshot.get("anniversaries", 0))):
+	# Once the saved counter stops advancing, only the scheduled rollover can pay.
+	var anniversaries := int(snapshot.get("anniversaries", 0))
+	if anniversaries >= MAX_ANNIVERSARIES:
+		if day >= anniversary_day(MAX_ANNIVERSARIES) and (day - ANNIVERSARY_FIRST_DAY) % ANNIVERSARY_EVERY == 0:
+			return ANNIVERSARY
+	elif day >= anniversary_day(anniversaries):
 		return ANNIVERSARY
 	return ""
 
 
 static func anniversary_day(index: int) -> int:
 	return ANNIVERSARY_FIRST_DAY + ANNIVERSARY_EVERY * index
+
+
+@warning_ignore("integer_division")
+static func claim_anniversary_index(anniversaries: int, day: int) -> int:
+	if anniversaries < MAX_ANNIVERSARIES:
+		return anniversaries
+	return maxi(MAX_ANNIVERSARIES, int((day - ANNIVERSARY_FIRST_DAY) / ANNIVERSARY_EVERY))
+
+
+@warning_ignore("integer_division")
+static func next_anniversary_day(anniversaries: int, day: int) -> int:
+	if anniversaries < MAX_ANNIVERSARIES:
+		return anniversary_day(anniversaries)
+	var floor_day := anniversary_day(MAX_ANNIVERSARIES)
+	if day < floor_day:
+		return floor_day
+	return anniversary_day(int((day - ANNIVERSARY_FIRST_DAY) / ANNIVERSARY_EVERY) + 1)
 
 
 @warning_ignore("unused_parameter")
@@ -111,8 +133,9 @@ static func goal_text(id: String, snapshot: Dictionary) -> String:
 			return "STEADY CREW · mood 70+ · %d/%d · +15 salvage" % [ready, alive]
 	if id not in DAY_THRESHOLDS and id != ANNIVERSARY:
 		return ""
-	var target := anniversary_day(int(snapshot.get("anniversaries", 0))) if id == ANNIVERSARY else int(DAY_THRESHOLDS[id])
-	var left := maxi(0, target - int(snapshot.get("day", 0)))
+	var day := int(snapshot.get("day", 0))
+	var target := next_anniversary_day(int(snapshot.get("anniversaries", 0)), day) if id == ANNIVERSARY else int(DAY_THRESHOLDS[id])
+	var left := maxi(0, target - day)
 	var countdown := "%d day%s" % [left, "" if left == 1 else "s"]
 	return "%s · hold to Day %d · %s · +%d salvage" % [title_for(id), target, countdown, reward_for(id)]
 
@@ -131,7 +154,8 @@ static func next_text(id: String, snapshot: Dictionary, feast_threshold: int) ->
 	if id in DAY_THRESHOLDS:
 		return "Next: YOU hold the vault to Day %d · +%d salvage" % [int(DAY_THRESHOLDS[id]), reward_for(id)]
 	if id == ANNIVERSARY:
-		return "Next: YOU hold the vault to Day %d · +25 salvage" % anniversary_day(int(snapshot.get("anniversaries", 0)))
+		var target := next_anniversary_day(int(snapshot.get("anniversaries", 0)), int(snapshot.get("day", 0)))
+		return "Next: YOU hold the vault to Day %d · +25 salvage" % target
 	return ""
 
 
@@ -174,6 +198,25 @@ static func is_valid_state(data: Variant) -> bool:
 			return false
 		seen.append(id)
 	return true
+
+
+@warning_ignore("integer_division")
+static func recover_overflow_state(data: Variant, keep_running_day: int) -> Dictionary:
+	if not data is Dictionary or data.size() != 3 or keep_running_day < anniversary_day(MAX_ANNIVERSARIES):
+		return {}
+	var possible := 1 + int((keep_running_day - ANNIVERSARY_FIRST_DAY) / ANNIVERSARY_EVERY)
+	var count: Variant = data.get("anniversaries")
+	if not _is_integer_in_range(count, MAX_ANNIVERSARIES + 1, possible):
+		return {}
+	# The range check makes conversion safe. Compare exactly even beyond float precision.
+	if int(count) > possible:
+		return {}
+	# Only the count may differ from a valid state. Reuse the strict schema and claim checks.
+	var state: Dictionary = data.duplicate()
+	state.anniversaries = MAX_ANNIVERSARIES
+	if not is_valid_state(state):
+		return {}
+	return {"version": STATE_VERSION, "claimed": state.claimed.duplicate(), "anniversaries": MAX_ANNIVERSARIES}
 
 
 static func _is_integer_in_range(value: Variant, minimum: int, maximum: int) -> bool:

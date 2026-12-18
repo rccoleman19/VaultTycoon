@@ -1946,7 +1946,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 		if snapshot.has(MILESTONES_KEY):
 			var milestones: Dictionary = snapshot[MILESTONES_KEY]
 			milestone_claimed_ids.assign(milestones.claimed)
-			milestone_anniversaries = int(milestones.anniversaries)
+			milestone_anniversaries = mini(int(milestones.anniversaries), VaultMilestones.MAX_ANNIVERSARIES)
 		_reconcile_annex()
 		if snapshot.has(DEEP_WING_KEY):
 			var deep: Dictionary = snapshot[DEEP_WING_KEY]
@@ -2340,11 +2340,15 @@ func _is_snapshot_shape_valid(snapshot: Dictionary) -> bool:
 		if not snapshot.has(KEEP_RUNNING_KEY) or not VaultAway.is_valid_state(snapshot[AWAY_KEY]):
 			return false
 	if snapshot.has(MILESTONES_KEY):
-		if not VaultMilestones.is_valid_state(snapshot[MILESTONES_KEY]):
-			return false
 		var annex: Variant = snapshot.get(ANNEX_KEY)
 		if not snapshot.has(KEEP_RUNNING_KEY) or not annex is Dictionary or annex.get("done") != true:
 			return false
+		var milestones: Variant = snapshot[MILESTONES_KEY]
+		if not VaultMilestones.is_valid_state(milestones):
+			# Validate against the saved clock before apply_snapshot replaces the live wing.
+			var incoming_day := _keep_running_day_at(float(snapshot[KEEP_RUNNING_KEY].seconds))
+			if VaultMilestones.recover_overflow_state(milestones, incoming_day).is_empty():
+				return false
 	if snapshot.has(COOK_AUTO_KEY) and not _valid_cook_auto_snapshot(snapshot[COOK_AUTO_KEY]):
 		return false
 	if snapshot.has("wing_orders"):
@@ -3432,8 +3436,12 @@ func start_keep_running() -> bool:
 	return true
 
 
+static func _keep_running_day_at(seconds: float) -> int:
+	return DayCycle.DAYS_TO_SURVIVE + 1 + floori(seconds / DayCycle.SECONDS_PER_DAY)
+
+
 func keep_running_day() -> int:
-	return DayCycle.DAYS_TO_SURVIVE + 1 + floori(keep_running_seconds / DayCycle.SECONDS_PER_DAY)
+	return _keep_running_day_at(keep_running_seconds)
 
 
 func _advance_keep_running(delta_seconds: float) -> void:
@@ -3536,11 +3544,12 @@ func _advance_milestones(feast_fired: bool) -> void:
 	if milestones_active():
 		id = VaultMilestones.evaluate(_milestone_snapshot(feast_fired))
 		if not id.is_empty():
-			reward = VaultMilestones.reward_for(id, milestone_anniversaries)
-			milestone_last_claim_text = VaultMilestones.claim_text(id, milestone_anniversaries)
-			milestone_last_claim_late = VaultMilestones.is_late(id, milestone_anniversaries, keep_running_day())
+			var claim_index := VaultMilestones.claim_anniversary_index(milestone_anniversaries, keep_running_day())
+			reward = VaultMilestones.reward_for(id, claim_index)
+			milestone_last_claim_text = VaultMilestones.claim_text(id, claim_index)
+			milestone_last_claim_late = VaultMilestones.is_late(id, claim_index, keep_running_day())
 			if id == VaultMilestones.ANNIVERSARY:
-				milestone_anniversaries += 1
+				milestone_anniversaries = mini(milestone_anniversaries + 1, VaultMilestones.MAX_ANNIVERSARIES)
 			else:
 				milestone_claimed_ids.append(id)
 			food_system.add_salvage(reward)
@@ -3561,7 +3570,7 @@ func _refresh_milestone_status() -> void:
 		return
 	var snapshot := _milestone_snapshot()
 	var id := VaultMilestones.next_id(milestone_claimed_ids, snapshot)
-	var anniversary := VaultMilestones.anniversary_day(milestone_anniversaries)
+	var anniversary := VaultMilestones.next_anniversary_day(milestone_anniversaries, keep_running_day())
 	var progress := "%d/6" % milestone_claimed_ids.size()
 	if id == VaultMilestones.ANNIVERSARY:
 		progress = "ANNIVERSARY in %d days" % maxi(0, anniversary - keep_running_day())
