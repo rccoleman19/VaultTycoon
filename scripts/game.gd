@@ -1875,7 +1875,7 @@ func load_game(path := "", expected: Dictionary = {}) -> bool:
 	if not apply_snapshot(result.snapshot):
 		status_message = "The save did not contain a valid vault wing."
 		return false
-	if target == save_path:
+	if target == save_path and _protect_external_save and _from_primary(result.snapshot):
 		_protect_external_save = false
 	if ended:
 		# A restored outcome keeps its actions; only failed LOADs need fresh feedback.

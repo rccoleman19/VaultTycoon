@@ -60,6 +60,13 @@ func _run() -> void:
 	_run_case("guarded checkpoint and primary write order through Day 2", _commit)
 	_run_case("away takeover and ordinary openings", _isolation)
 	_run_case("WELCOME BACK over HELP owns Esc and keyboard focus", _away_over_help)
+	for fault: String in ["missing", "invalid"]:
+		for action: String in ["close", "suspend", "away settlement", "day rollover"]:
+			_run_case("protected backup LOAD with %s primary, %s" % [fault, action], _protected_backup_autosave.bind(fault, action))
+		_run_case("unprotected backup LOAD repairs " + fault + " primary", _unprotected_backup.bind(fault))
+		_run_case("manual SAVE after protected backup LOAD, " + fault, _backup_manual_save.bind(fault))
+		_run_case("external primary LOAD after protected backup LOAD, " + fault, _backup_external_load.bind(fault))
+	_run_case("Day 1 MENU SAVE replaces the departure and preserves the checkpoint", _day_one_replacement)
 	_finish_suite("KEEP RUNNING NEW WING")
 
 
@@ -915,4 +922,166 @@ func _isolation() -> void:
 	game.begin_shift()
 	ui.replay_wing()
 	_assert_true(ui._opening_context == PlayerOrders.Opening.REPLAY and not ui.briefing_load_button.visible and not ui.is_continue_offered(), "REPLAY unchanged")
+	_dispose(game)
+
+
+# Checkpoints can advance even when the primary write is blocked.
+func _slot_files(game: Probe) -> Dictionary:
+	var disk := _disk(game)
+	var slot := {}
+	for suffix: String in ["", ".bak", ".tmp"]:
+		var path := game.save_path + suffix
+		if disk.has(path):
+			slot[path] = disk[path]
+	return slot
+
+
+func _damage_primary(game: Probe, fault: String) -> void:
+	var path := game.save_path
+	_write(path + ".bak", FileAccess.get_file_as_string(path))
+	if fault == "missing":
+		_assert_equal(DirAccess.remove_absolute(path), OK, "removed primary")
+	else:
+		_write(path, '{"version":4}')
+
+
+func _menu_load(game: Probe) -> void:
+	var button := _menu(game).architect_category_rows.menu.get_child(1) as Button
+	button.pressed.emit()
+
+
+func _load_backup(game: Probe) -> void:
+	game.food_system.meals = 3
+	_menu_load(game)
+	_assert_equal(game.status_message, "Wing loaded from the previous intact save.", "backup feedback")
+	_assert_equal(game.food_system.meals, 23, "LOAD restored backup meals")
+	_assert_true(game.keep_running and game.user_paused, "paused Keep Running vault restored")
+	_assert_false(game.away_active() or game.player_orders.is_away_card_open(), "no immediate away replay")
+
+
+func _protected_backup(fault: String) -> Probe:
+	var game := _seeded(6)
+	game.food_system.meals = 23
+	game.keep_running_seconds = 39.5
+	var ui := _choose(game)
+	_damage_primary(game, fault)
+	var before := _slot_files(game)
+	ui.briefing_continue_button.pressed.emit()
+	_assert_true(ui.return_to_vault_button.is_visible_in_tree() and ui.briefing_continue_button.disabled, "CONTINUE blocked")
+	ui.return_to_vault_button.pressed.emit()
+	_assert_true(game._protect_external_save and not ui.is_briefing_open(), "RETURN TO VAULT protects the slot")
+	_load_backup(game)
+	_assert_equal([game.wing_seed, game.sublevel, game.keep_running_day(), game.keep_running_seconds], [4242, 6, 8, 39.5], "restored departure")
+	_assert_true(game._protect_external_save, "backup LOAD keeps protection")
+	_assert_true(before == _slot_files(game), "return and backup LOAD leave slot untouched")
+	return game
+
+
+func _protected_backup_autosave(fault: String, action: String) -> void:
+	var game := _protected_backup(fault)
+	var before := _slot_files(game)
+	match action:
+		"close":
+			game._notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		"suspend":
+			game._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		"away settlement":
+			game._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+			_assert_equal(game._primary_write, VaultGame.WriteOutcome.FAILED, "pause write blocked")
+			_assert_true(before == _slot_files(game), "pause preserved slot")
+			# Settlement must attempt its own write, independently of the pause result.
+			game._primary_write = VaultGame.WriteOutcome.NONE
+			game.now += 300
+			game.away_test_cap_override = 2
+			game._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+			_assert_true(game.away_active(), "resume started replay")
+			game._advance_away_slice()
+			_assert_true(not game.away_active() and game.player_orders.is_away_card_open(), "away replay settled")
+		"day rollover":
+			game.toggle_pause()
+			game.step_simulation(0.6)
+			_assert_equal(game.keep_running_day(), 9, "crossed Keep Running midnight")
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.FAILED, action + " write blocked")
+	_assert_true(before == _slot_files(game), action + " preserved primary, backup and temporary file bytes and mtimes")
+	_dispose(game)
+
+
+func _unprotected_backup(fault: String) -> void:
+	var game := _running() as Probe
+	game.food_system.meals = 23
+	_assert_true(game.save_game(), "saved unprotected vault")
+	_damage_primary(game, fault)
+	var before := _slot_files(game)
+	_assert_false(game._protect_external_save, "ordinary slot starts unprotected")
+	_load_backup(game)
+	_assert_false(game._protect_external_save, "backup LOAD stays unprotected")
+	_assert_true(before == _slot_files(game), "LOAD alone did not repair the primary")
+	game.food_system.meals = 31
+	game._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.OK, "automatic repair succeeded")
+	_assert_equal(int(game.peek_switch_primary().get("food", {}).get("meals", -1)), 31, "repaired primary has latest stores")
+	_dispose(game)
+
+
+func _backup_manual_save(fault: String) -> void:
+	var game := _protected_backup(fault)
+	var before := _slot_files(game)
+	var button := _menu(game).architect_category_rows.menu.get_child(0) as Button
+	game.food_system.meals = 41
+	var temporary := game.save_path + ".tmp"
+	_assert_equal(DirAccess.make_dir_absolute(temporary), OK, "block temporary file")
+	button.pressed.emit()
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.FAILED, "manual SAVE failed")
+	_assert_true(game._protect_external_save, "failed SAVE keeps protection")
+	_assert_equal(DirAccess.remove_absolute(temporary), OK, "unblock temporary file")
+	_assert_true(before == _slot_files(game), "failed SAVE preserved slot")
+	button.pressed.emit()
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.OK, "manual retry succeeded")
+	_assert_false(game._protect_external_save, "successful SAVE clears protection")
+	_assert_equal(int(game.peek_switch_primary().get("food", {}).get("meals", -1)), 41, "manual SAVE replaced primary")
+	game.food_system.meals = 42
+	game._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.OK, "next autosave succeeded")
+	_assert_equal(int(game.peek_switch_primary().get("food", {}).get("meals", -1)), 42, "autosave updated primary")
+	_dispose(game)
+
+
+func _backup_external_load(fault: String) -> void:
+	var game := _protected_backup(fault)
+	var external := game.create_snapshot()
+	external.food.meals = 57
+	_assert_true(game.save_load.save_snapshot(external, game.save_path).ok, "installed external primary")
+	_assert_true(game._protect_external_save, "protected until explicit LOAD")
+	_menu_load(game)
+	_assert_equal(game.status_message, "Wing loaded.", "primary feedback")
+	_assert_equal(game.food_system.meals, 57, "loaded external primary")
+	_assert_false(game._protect_external_save, "primary LOAD clears protection")
+	_dispose(game)
+
+
+func _day_one_replacement() -> void:
+	var game := _seeded()
+	var ui := _choose(game)
+	var departure := _slot_files(game)
+	var candidate := game.wing_seed
+	_assert_true(candidate > 0 and candidate != 4242, "new candidate seed")
+	_assert_equal(game.sublevel, 4, "candidate sublevel")
+	ui.briefing_begin_button.pressed.emit()
+	ui.briefing_confirm_ok_button.pressed.emit()
+	_assert_true(departure == _slot_files(game), "START NEW SHIFT preserved old primary")
+	var checkpoint := game.peek_save(game.checkpoint_path)
+	_assert_equal(int(checkpoint.get("wing_seed", -1)), candidate, "checkpoint belongs to candidate")
+	_assert_equal(int(checkpoint.get("sublevel", {}).get("level", -1)), 4, "checkpoint sublevel")
+	_assert_equal(int(checkpoint.get("day", {}).get("current_day", -1)), 1, "checkpoint on Day 1")
+	var original: Array = _disk(game).get(game.checkpoint_path, [])
+	_assert_false(original.is_empty(), "checkpoint file written")
+	game.food_system.meals = 29
+	var button := _menu(game).architect_category_rows.menu.get_child(0) as Button
+	button.pressed.emit()
+	_assert_equal(game._primary_write, VaultGame.WriteOutcome.OK, "Day 1 MENU SAVE succeeded")
+	_assert_equal(int(game.peek_switch_primary().get("wing_seed", -1)), candidate, "primary replaced on Day 1")
+	game.food_system.meals = 2
+	_menu_load(game)
+	_assert_equal([game.wing_seed, game.sublevel, game.day_cycle.current_day, game.keep_running, game.food_system.meals], [candidate, 4, 1, false, 29], "LOAD restored saved Day 1 candidate")
+	_assert_true(original == _disk(game).get(game.checkpoint_path), "Day 1 checkpoint bytes and mtime unchanged")
 	_dispose(game)
