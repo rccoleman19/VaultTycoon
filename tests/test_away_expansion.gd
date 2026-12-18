@@ -190,7 +190,7 @@ func _test_open() -> void:
 	var report := game._away_report
 	_assert_equal(_funding(report), [0, 1, 1, 0, true], "last deposits are still reported")
 	_assert_equal(game.annex_welcome_left, 0.0, "settlement clears the welcome banner")
-	_assert_equal(game.player_orders.away_summary(report), [STEADY, EKO], "opening takes priority over partial funding")
+	_assert_equal(game.player_orders.away_summary(report), [STEADY, EKO, ["1 salvage spent on the Annex", "muted"]], "opening takes priority over partial funding")
 	_assert_equal(saves.paths, [game.checkpoint_path, game.save_path], "only the two normal settlement writes")
 	_assert_equal([records.attempts, best.attempts], [1, 0], "only the normal settled progress record")
 	_assert_true(game.wing_records().get_record(4242).annex, "settlement publishes the earned Annex badge")
@@ -212,7 +212,7 @@ func _test_recruit() -> void:
 	var report := game.run_away_catchup(20)
 	_assert_equal([game.deep_wing_meals, game.deep_wing_salvage], [0, 0], "payoff resets both counters")
 	_assert_equal(_funding(report), [1, 1, 0, 1, false], "final two units survive reset")
-	_assert_equal(game.player_orders.away_summary(report), [STEADY, HALE], "arrival once, no completed-stage line")
+	_assert_equal(game.player_orders.away_summary(report), [STEADY, HALE, ["1 salvage spent on the Deep Wing", "muted"]], "arrival once, no completed-stage line")
 	report.expansion_stage = 2
 	report.expansion_meals = 40
 	report.deep_wing_salvage = 180

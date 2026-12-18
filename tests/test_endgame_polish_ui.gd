@@ -59,7 +59,7 @@ func _test_away_card() -> void:
 	var fit_only := _report({"day_to": 30, "auto_fitted": 1})
 	_assert_equal(_texts(game, fit_only), [orders.AWAY_STEADY_EARNED_TEXT, "Auto-fit 1 Reclaimer Mk III"], "fit-only short return")
 	var sign_only := _report({"day_to": 30, "contract_salvage": 600, "salvage_delta": -600})
-	_assert_equal(_texts(game, sign_only), [orders.AWAY_STEADY_EARNED_TEXT], "sign-only short return: not Nothing changed")
+	_assert_equal(_texts(game, sign_only), [orders.AWAY_STEADY_EARNED_TEXT, "600 salvage spent on contracts"], "sign-only short return: not Nothing changed")
 	_assert_equal(_texts(game, _report({"day_to": 30})), [orders.AWAY_STEADY_TEXT], "a truly idle short return still says Nothing changed")
 	# Same-day danger stop: Reclaimer income, then parts and fits, then the stop rows.
 	var stop := _report({"day_to": 30, "ran_ticks": 400, "reclaimed_salvage": 40, "fabricated_parts": 3, "auto_fitted": 1, "stop": "food", "stop_name": "Bo", "stop_value": 20})

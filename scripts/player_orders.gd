@@ -5853,12 +5853,65 @@ func away_summary(report: Dictionary) -> Array:
 
 
 func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
+	return _away_layout(report, fit_to_card).lines
+
+
+# Dictionary insertion order is the reading order of the receipt.
+const AWAY_DEBIT_KEYS := {
+	"Contracts": "contract_salvage", "Fabricator": "fabricator_salvage",
+	"Annex": "annex_salvage", "Deep Wing": "deep_wing_salvage",
+}
+
+
+func _away_unrepresented_debits(report: Dictionary, inline_spent_shown: bool, expansion_funding_shown: bool) -> Dictionary:
+	var debits := {}
+	if bool(report.get("rolled_back", false)) or inline_spent_shown:
+		return debits
+	for source: String in AWAY_DEBIT_KEYS:
+		if expansion_funding_shown and source in ["Annex", "Deep Wing"]:
+			continue
+		var amount := int(report.get(AWAY_DEBIT_KEYS[source], 0))
+		if amount > 0:
+			debits[source] = amount
+	return debits
+
+
+func _away_receipt_layout(lines: Array, index: int, debits: Dictionary, fit_to_card: bool) -> Dictionary:
+	var layout := {"lines": lines, "subtitle_spent": 0}
+	if debits.is_empty():
+		return layout
+	var total := 0
+	var items: Array[String] = []
+	for source: String in debits:
+		total += int(debits[source])
+		items.append("%s %d" % [source, debits[source]])
+	if fit_to_card and lines.size() >= AWAY_CARD_LINES:
+		layout.subtitle_spent = total
+		return layout
+	var receipt := "Salvage spent · " + " · ".join(items)
+	if debits.size() == 1:
+		var source: String = debits.keys()[0]
+		var target := "contracts" if source == "Contracts" else "the " + source
+		receipt = "%d salvage spent on %s" % [total, target]
+	var font := away_lines[index].get_theme_font("font") if index < away_lines.size() else ThemeDB.fallback_font
+	var size := int(AWAY_LINE_STYLES.muted[0])
+	if font.get_string_size(receipt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > AWAY_CONTENT_WIDTH:
+		receipt = "%d salvage spent" % total
+		if font.get_string_size(receipt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > AWAY_CONTENT_WIDTH:
+			receipt = "%d salv. spent" % total
+	lines.insert(index, [receipt, "muted"])
+	return layout
+
+
+func _away_layout(report: Dictionary, fit_to_card: bool) -> Dictionary:
 	if bool(report.get("rolled_back", false)):
-		return [[AWAY_STEADY_TEXT, "lead"]]
+		return {"lines": [[AWAY_STEADY_TEXT, "lead"]], "subtitle_spent": 0}
 	var lines: Array = []
 	var days := int(report.get("day_to", 0)) - int(report.get("day_from", 0))
 	var stop := str(report.get("stop", ""))
 	var expansion := _away_expansion_line(report)
+	var funding := not expansion.is_empty() and not bool(report.get("annex_opened", false)) \
+		and int(report.get("annex_salvage", 0)) + int(report.get("deep_wing_salvage", 0)) > 0
 	var recruits: Array = report.get("recruits", [])
 	var contracts: Array = report.get("contracts", [])
 	var suffix := _away_contract_suffix(report)
@@ -5878,10 +5931,12 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 			lines.append([parts, "muted"])
 		if recruits.is_empty() and not expansion.is_empty():
 			lines.append(expansion)
-		var changed := not lines.is_empty() or int(report.get("contract_salvage", 0)) > 0
+		var debits := _away_unrepresented_debits(report, false, funding)
+		var changed := not lines.is_empty() or not debits.is_empty()
 		lines.push_front([AWAY_STEADY_EARNED_TEXT if changed else AWAY_STEADY_TEXT, "lead"])
-		return lines
+		return _away_receipt_layout(lines, lines.size(), debits, fit_to_card)
 	var paid := int(report.get("overtime_salvage", 0)) > 0
+	var inline_spent_shown := false
 	var subtotal := -1
 	var gains: Array[String] = []
 	if days > 0:
@@ -5897,6 +5952,7 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 		var spent := away_spent_note(report)
 		if losses.size() == 1 and int(report.get("meals_delta", 0)) >= 0 and not spent.is_empty():
 			lines.append([_away_spending_row(report, losses[0], spent), "muted"])
+			inline_spent_shown = true
 		elif not losses.is_empty():
 			lines.append([" · ".join(losses), "loss"])
 	var production_start := lines.size()
@@ -5914,6 +5970,8 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 			lines.append(expansion)
 	if not contract_text.is_empty() and (show_arrivals or not suffix.is_empty()):
 		lines.append([contract_text, "reward"])
+	# Track the rows after the receipt so intro and production compaction cannot shift it.
+	var receipt_index := lines.size()
 	if days > 0:
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
@@ -5941,6 +5999,7 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 		# A guard stop forfeits overtime the vault was earning; say why instead of the cap rule.
 		var forfeited := not stop.is_empty() and int(report.get("reclaimed_salvage", 0)) > 0
 		lines.append([AWAY_NO_OVERTIME_TEXT if forfeited else AWAY_CAP_TEXT, "hint"])
+	var trailing_rows := lines.size() - receipt_index
 	if days > 0:
 		var duration := "%d day%s" % [days, "" if days == 1 else "s"]
 		var span := "Day %d → Day %d" % [int(report.day_from), int(report.day_to)]
@@ -5950,6 +6009,7 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 			intro_rows = 1
 			if lines.size() + intro_rows > AWAY_CARD_LINES and subtotal >= 0:
 				lines.remove_at(subtotal)
+				trailing_rows -= 1
 			if lines.size() + intro_rows > AWAY_CARD_LINES:
 				_compact_away_production(lines, production_start, gains, earned, report)
 		if intro_rows == 1:
@@ -5957,7 +6017,8 @@ func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 		else:
 			lines.push_front([span, "muted"])
 			lines.push_front(["Your vault ran %s while you were away" % duration, "lead"])
-	return lines
+	var debits := _away_unrepresented_debits(report, inline_spent_shown, show_arrivals and funding)
+	return _away_receipt_layout(lines, lines.size() - trailing_rows, debits, fit_to_card)
 
 
 # A crowded stop can still need two slots after the compact intro and subtotal cut.
@@ -6089,13 +6150,23 @@ func _on_away_finished(report: Dictionary) -> void:
 	# One repaint: the top bar and right rail behind WELCOME BACK show the post-replay day and stocks.
 	_paint_hud()
 	away_title.text = "WELCOME BACK"
-	away_subtitle.text = "You were away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
+	var layout := _away_layout(report, true)
+	var subtitle := "You were away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
 	if report.get("charter_star", false) and report.get("contracts", []).is_empty() and not report.get("rolled_back", false):
-		away_subtitle.text += " · CHARTER STAR"
+		subtitle += " · CHARTER STAR"
+	if layout.subtitle_spent > 0:
+		subtitle += " · %d salvage spent" % layout.subtitle_spent
+		var font := away_subtitle.get_theme_font("font")
+		var size := away_subtitle.get_theme_font_size("font_size")
+		if font.get_string_size(subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > AWAY_CONTENT_WIDTH:
+			subtitle = subtitle.replace("You were away", "Away")
+			if font.get_string_size(subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > AWAY_CONTENT_WIDTH:
+				subtitle = subtitle.replace("salvage", "salv.")
+	away_subtitle.text = subtitle
 	away_subtitle.visible = true
 	away_bar.visible = false
 	away_day_label.visible = false
-	var lines := _away_summary_lines(report, true)
+	var lines: Array = layout.lines
 	for index in away_lines.size():
 		var line := away_lines[index]
 		var shown := index < lines.size()

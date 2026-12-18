@@ -202,6 +202,7 @@ func _replay(rollback: bool) -> void:
 	var rows := [
 		["The crew held the vault steady.", "lead"],
 		["Contracts done · 13 · rank 13 VAULT PRIME ★9 · Fabricator unlocked · CHARTER STAR", "reward"],
+		["3720 salvage spent on contracts", "muted"],
 	]
 	if rollback:
 		expected.merge({
@@ -216,6 +217,7 @@ func _replay(rollback: bool) -> void:
 		var font := game.player_orders.away_lines[1].get_theme_font("font")
 		var compact := font.get_string_size(rows[1][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x > 466
 		expected_texts.append("13 · rank 13 · Fabricator unlocked · CHARTER STAR" if compact else rows[1][0])
+		expected_texts.append(rows[2][0])
 	var visible_texts: Array[String] = []
 	for line: Label in game.player_orders.away_lines:
 		if line.is_visible_in_tree():
