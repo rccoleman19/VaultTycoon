@@ -190,6 +190,7 @@ var death_recap := {}
 # Presentation-only serials distinguish feedback after an outcome from the last live message.
 var _status_message_serial := 0
 var _outcome_status_serial := 0
+var _contract_done_status_serial := -1
 var status_message := "Select DIG and mark rock beside the chamber.":
 	set(value):
 		status_message = value
@@ -3477,6 +3478,7 @@ func _apply_recreation_seek() -> void:
 
 
 func _reset_keep_running() -> void:
+	_contract_done_status_serial = -1
 	keep_running = false
 	keep_running_seconds = 0.0
 	charter_marks = 0
@@ -3913,6 +3915,7 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 		return
 	var message := status_message
 	var left := status_message_left
+	var keep_done_status := _showing_contract_done_status()
 	var placed: Array[int] = []
 	for index in kinds.size():
 		var before := buildings.size()
@@ -3925,6 +3928,8 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 	cook_auto_building_id = placed[0]
 	status_message = message
 	status_message_left = left
+	if keep_done_status:
+		_contract_done_status_serial = _status_message_serial
 
 
 # The first build the Cook would queue right now, or -1.
@@ -4550,7 +4555,11 @@ func set_contract_auto(on: bool) -> bool:
 	return true
 
 
-func _sign_contract() -> bool:
+func _showing_contract_done_status() -> bool:
+	return status_message_left > 0.0 and _status_message_serial == _contract_done_status_serial
+
+
+func _sign_contract(automatic := false) -> bool:
 	if contract_signable() != "":
 		return false
 	var n := contract_number()
@@ -4562,8 +4571,9 @@ func _sign_contract() -> bool:
 	contract_active = true
 	contract_elapsed = 0.0
 	var seconds := int(contract_duration(n))
-	status_message = CONTRACT_SIGNED_STATUS % [n, price, CONTRACT_MEALS, "%d:%02d" % [seconds / 60, seconds % 60]]
-	status_message_left = 6.0
+	if not (automatic and not _away_running and _showing_contract_done_status()):
+		status_message = CONTRACT_SIGNED_STATUS % [n, price, CONTRACT_MEALS, "%d:%02d" % [seconds / 60, seconds % 60]]
+		status_message_left = 6.0
 	return true
 
 
@@ -4575,7 +4585,7 @@ func _advance_contracts(delta_seconds: float) -> void:
 		if contract_elapsed >= contract_duration(contract_number()) - 0.0001:
 			_complete_contract()
 	if contract_auto and not contract_active and contract_signable() == "":
-		_sign_contract()
+		_sign_contract(true)
 
 
 # Exactly once per contract: rank up, a +10 mood payday for the living, and a Reclaimer slot at ranks 1-4.
@@ -4592,6 +4602,7 @@ func _complete_contract() -> void:
 	if charter_star:
 		status_message += " · CHARTER STAR"
 	status_message_left = 10.0
+	_contract_done_status_serial = _status_message_serial
 	_refresh_milestone_status()
 	if _away_running:
 		_away_report.contracts.append(n)
