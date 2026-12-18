@@ -54,6 +54,7 @@ run_godot_check postseal-help --script res://tests/test_postseal_help.gd
 run_godot_check mk2-air-gate --script res://tests/test_mk2_air_gate.gd
 run_godot_check mk2-fit-gate --script res://tests/test_mk2_fit_gate.gd
 run_godot_check keep-running --script res://tests/test_keep_running.gd
+run_godot_check keep-running-new-wing --script res://tests/test_keep_running_new_wing.gd
 run_godot_check keep-running-food --script res://tests/test_keep_running_food.gd
 run_godot_check reclaimer --script res://tests/test_reclaimer.gd
 run_godot_check reclaimer-power --script res://tests/test_reclaimer_power.gd

@@ -152,17 +152,24 @@ var briefing_close_button: Button
 var briefing_continue_button: Button
 var briefing_continue_label: Label
 var briefing_confirm_overlay: Control
+var briefing_confirm_panel: PanelContainer
 var briefing_confirm_label: Label
 var briefing_confirm_cancel_button: Button
 var briefing_confirm_ok_button: Button
-# The save CONTINUE would load ({} when none). Offered only on the launch briefing: until the
-# briefing first closes, through sublevel/perk re-rolls of the opening wing.
+var briefing_confirm_error: Label
+var menu_new_wing_button: Button
+var return_to_vault_button: Button
+var _saving_to_switch := false
+var _before_switch_paused := false
+var _before_switch_speed := 1
+var _before_switch_perk := ""
+var _switch_error := ""
+var _switch_blocked := false
+# Launch refreshes this offer from disk. A switch pins the verified copy through every re-roll.
 var _continue_snapshot: Dictionary = {}
 var _launch_offer := true
-# Why the opening briefing is up, set once when it opens (not on stepper re-rolls): the launch, a
-# NEW WING, or a REPLAY of the ended wing. HELP is not an opening. The steppers read this; they
-# never infer it from what is on screen.
-enum Opening { LAUNCH, NEW_WING, REPLAY }
+# Set once per opening, preserved by the steppers and ledger SELECT. HELP is not an opening.
+enum Opening { LAUNCH, NEW_WING, REPLAY, KEEP_RUNNING_SWITCH }
 var _opening_context: Opening = Opening.LAUNCH
 # replay_wing() asks for a REPLAY context; the next fresh opening consumes it.
 var _replay_requested := false
@@ -750,6 +757,13 @@ func _build_interface() -> void:
 				if game.vault_audio != null:
 					game.vault_audio.toggle_mute())
 			row.add_child(sound_button)
+			menu_new_wing_button = Button.new()
+			menu_new_wing_button.text = "NEW WING…"
+			menu_new_wing_button.tooltip_text = "Save this vault and choose another wing. You can return before the new wing saves."
+			menu_new_wing_button.custom_minimum_size = Vector2(128, 36)
+			menu_new_wing_button.visible = false
+			menu_new_wing_button.pressed.connect(_ask_to_switch)
+			row.add_child(menu_new_wing_button)
 			refresh_sound_button()
 	var tab_rail := HBoxContainer.new()
 	tab_rail.name = "ArchitectTabs"
@@ -1234,6 +1248,12 @@ func _build_briefing() -> void:
 	briefing_continue_button.pressed.connect(_on_continue_pressed)
 	_style_primary_button(briefing_continue_button)
 	buttons.add_child(briefing_continue_button)
+	return_to_vault_button = Button.new()
+	return_to_vault_button.text = "RETURN TO VAULT"
+	return_to_vault_button.visible = false
+	return_to_vault_button.pressed.connect(_recover_switch)
+	_style_primary_button(return_to_vault_button)
+	buttons.add_child(return_to_vault_button)
 	_build_new_shift_confirm()
 	_build_wing_ledger()
 
@@ -1274,6 +1294,8 @@ func _build_new_shift_confirm() -> void:
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.offset_left = -210.0
 	panel.offset_right = 210.0
+	briefing_confirm_panel = panel
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.offset_top = -62.0
 	panel.offset_bottom = 62.0
 	panel.add_theme_stylebox_override("panel", _panel_style(Color("111b21"), Color("efc56b"), 3))
@@ -1290,6 +1312,12 @@ func _build_new_shift_confirm() -> void:
 	briefing_confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	briefing_confirm_label.custom_minimum_size.x = 380
 	content.add_child(briefing_confirm_label)
+	briefing_confirm_error = Label.new()
+	briefing_confirm_error.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	briefing_confirm_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	briefing_confirm_error.add_theme_color_override("font_color", Color("efc56b"))
+	briefing_confirm_error.visible = false
+	content.add_child(briefing_confirm_error)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
@@ -1527,6 +1555,8 @@ func sync_next_label() -> void:
 
 
 func refresh() -> void:
+	if menu_new_wing_button != null:
+		menu_new_wing_button.visible = _live_keep_running()
 	# The HUD holds its pre-absence text while CATCHING UP runs, so nothing flickers behind the card;
 	# _on_away_finished paints it once, and it then holds that post-replay text until the card closes.
 	if is_away_card_open():
@@ -4882,6 +4912,93 @@ func _set_priority_button_color(button: Button, priority: int) -> void:
 			button.modulate = Color("d68b8b")
 
 
+func _live_keep_running() -> bool:
+	return (
+		game.keep_running and not game.ended and game.outcome == ""
+		and not outcome_panel.visible and not game.away_active() and not is_away_card_open()
+	)
+
+
+func _ask_to_switch() -> void:
+	if not _live_keep_running() or not _can_open_help() or not menu_new_wing_button.is_visible_in_tree():
+		return
+	if is_briefing_open() or is_work_priorities_open() or is_prime_works_open() or breach_warning_panel.visible:
+		return
+	_before_switch_paused = game.user_paused
+	_before_switch_speed = game.simulation_speed
+	game.user_paused = true
+	_saving_to_switch = true
+	# Use the briefing's modal backdrop and input handling without opening HELP.
+	briefing_overlay.visible = true
+	briefing_panel.visible = false
+	briefing_confirm_label.text = "Choose another wing?\nSave %s · DAY %d first.\nThis updates your only save.\nYou can return before the new wing saves." % [wing_id(game.wing_seed, game.sublevel), game.keep_running_day()]
+	_show_shift_confirm("SAVE & CHOOSE")
+
+
+func _save_and_choose() -> void:
+	if not _live_keep_running():
+		return
+	var snapshot := game.save_switch_vault()
+	if snapshot.is_empty():
+		briefing_confirm_error.text = game.status_message
+		briefing_confirm_error.visible = true
+		return
+	_close_new_shift_confirm()
+	_before_switch_perk = game.equipped_perk
+	_continue_snapshot = snapshot
+	_opening_context = Opening.KEEP_RUNNING_SWITCH
+	menu_new_wing_button.visible = false
+	game.new_wing()
+
+
+func is_keep_running_switch() -> bool:
+	return _opening_context == Opening.KEEP_RUNNING_SWITCH
+
+
+func _switch_unavailable() -> void:
+	_close_new_shift_confirm()
+	_switch_blocked = true
+	_switch_error = "Disk save changed or unavailable. Return to the vault held in memory."
+	_refresh_briefing_presentation()
+	_configure_briefing_focus(true)
+	return_to_vault_button.grab_focus()
+
+
+func _verify_switch() -> bool:
+	if _switch_blocked or game.away_active() or is_away_card_open() or is_wing_ledger_open():
+		return false
+	if _continue_snapshot.is_empty() or game.peek_switch_primary() != _continue_snapshot:
+		_switch_unavailable()
+		return false
+	return true
+
+
+func can_commit_switch() -> bool:
+	return is_new_shift_confirm_open() and _verify_switch()
+
+
+func switch_checkpoint_failed(newer: bool) -> void:
+	cancel_new_shift()
+	_switch_error = SaveLoad.NEWER_MESSAGE if newer else "Could not create the Day 1 checkpoint. Your saved vault is still available."
+	_refresh_briefing_presentation()
+
+
+func continue_switch() -> void:
+	if not is_keep_running_switch() or is_new_shift_confirm_open() or not _verify_switch():
+		return
+	if game.load_game("", _continue_snapshot):
+		game.equipped_perk = _before_switch_perk
+	else:
+		_switch_unavailable()
+
+
+func _recover_switch() -> void:
+	if not _switch_blocked or is_away_card_open() or is_wing_ledger_open():
+		return
+	if game.recover_switch_vault(_continue_snapshot):
+		game.equipped_perk = _before_switch_perk
+
+
 func show_briefing(visible: bool, opening := false) -> void:
 	if briefing_overlay == null or briefing_panel == null:
 		return
@@ -4893,9 +5010,14 @@ func show_briefing(visible: bool, opening := false) -> void:
 	briefing_panel.visible = visible
 	if not visible and was_visible:
 		_launch_offer = false
+		if is_keep_running_switch():
+			_opening_context = Opening.NEW_WING
+			_switch_blocked = false
+			_switch_error = ""
 	if fresh_opening:
-		_opening_context = Opening.REPLAY if _replay_requested else (Opening.LAUNCH if _launch_offer else Opening.NEW_WING)
-		_briefing_expanded = false
+		if not is_keep_running_switch():
+			_opening_context = Opening.REPLAY if _replay_requested else (Opening.LAUNCH if _launch_offer else Opening.NEW_WING)
+		_briefing_expanded = is_keep_running_switch()
 	_refresh_briefing_presentation()
 	# A newer default slot offers no CONTINUE; say once at launch why, and that it stays untouched.
 	if fresh_opening and _opening_context == Opening.LAUNCH and _continue_snapshot.is_empty() and bool(game.save_load.load_snapshot(game.save_path).get("newer", false)):
@@ -4913,15 +5035,23 @@ func show_briefing(visible: bool, opening := false) -> void:
 
 func _briefing_focus_controls(opening: bool) -> Array[Control]:
 	var controls: Array[Control] = []
+	if is_away_card_open():
+		for button: Button in [away_resume_button, away_stay_button]:
+			if button.is_visible_in_tree() and not button.disabled:
+				controls.append(button)
+		return controls
 	# The ledger is modal: only its enabled controls, never the briefing underneath.
 	if is_wing_ledger_open():
 		return _wing_ledger_focus_controls()
 	if is_new_shift_confirm_open():
-		controls.append(briefing_confirm_cancel_button)
-		controls.append(briefing_confirm_ok_button)
+		for button: Button in [briefing_confirm_cancel_button, briefing_confirm_ok_button]:
+			if button.visible and not button.disabled:
+				controls.append(button)
 		return controls
 	# With a save on offer, CONTINUE leads and NEW SHIFT follows it.
-	if opening and is_continue_offered():
+	if _switch_blocked:
+		controls.append(return_to_vault_button)
+	elif opening and is_continue_offered():
 		controls.append(briefing_continue_button)
 	var primary: Button = briefing_begin_button if opening else briefing_close_button
 	if primary != null and primary.visible and not primary.disabled:
@@ -4967,14 +5097,18 @@ func _focus_first_briefing_control(opening: bool) -> void:
 		controls[0].grab_focus()
 
 
-# Launch briefing only (not a replay's opening, not help mid-run): a save LOAD accepts makes
+# Launch or Keep Running switch only (never replay or HELP): a save LOAD accepts makes
 # CONTINUE the primary button with a one-line summary, and BEGIN SHIFT becomes NEW SHIFT.
 func _refresh_continue_offer(opening: bool) -> void:
 	if briefing_continue_button == null:
 		return
-	_continue_snapshot = game.peek_save() if opening and _launch_offer and _opening_context == Opening.LAUNCH else {}
+	if not is_keep_running_switch():
+		_continue_snapshot = game.peek_save() if opening and _launch_offer and _opening_context == Opening.LAUNCH else {}
 	var offered := not _continue_snapshot.is_empty()
-	briefing_continue_button.visible = offered
+	briefing_continue_button.visible = offered and not _switch_blocked
+	briefing_continue_button.disabled = _switch_blocked
+	briefing_begin_button.disabled = _switch_blocked
+	return_to_vault_button.visible = _switch_blocked
 	briefing_continue_label.visible = offered
 	briefing_continue_label.text = continue_summary(_continue_snapshot) if offered else ""
 	briefing_begin_button.text = "NEW SHIFT" if offered else "BEGIN SHIFT"
@@ -4988,9 +5122,9 @@ func _refresh_continue_offer(opening: bool) -> void:
 func _refresh_briefing_presentation() -> void:
 	var opening := _briefing_is_opening
 	_refresh_continue_offer(briefing_overlay.visible and opening)
-	var returning := is_continue_offered()
+	var returning := is_continue_offered() or _switch_blocked
 	if briefing_begin_button != null:
-		briefing_begin_button.visible = opening
+		briefing_begin_button.visible = opening and not _switch_blocked
 	if briefing_close_button != null:
 		briefing_close_button.visible = not opening
 	# LOAD hides on a replay's opening (the checkpoint belongs to the run just ended) and while CONTINUE
@@ -5016,6 +5150,9 @@ func _refresh_briefing_presentation() -> void:
 		briefing_record_label.visible = false
 	briefing_returning_note.visible = returning
 	briefing_returning_note.text = RETURNING_NOTE if returning else ""
+	if is_keep_running_switch():
+		briefing_returning_note.text = "CONTINUE returns to your saved vault." if _switch_error.is_empty() else _switch_error
+	briefing_returning_note.add_theme_color_override("font_color", Color("8faeb7") if _switch_error.is_empty() else Color("efc56b"))
 	_set_hud_dimmed(returning)
 	_apply_briefing_panel_size(returning, collapsed)
 	_refresh_wings_button()
@@ -5052,8 +5189,15 @@ func _apply_briefing_panel_size(returning: bool, collapsed: bool) -> void:
 	_queue_fit_charter_briefing()
 
 
+func _needs_briefing_fit() -> bool:
+	# An expanded switch can have RECORD and Best on separate lines even without rank or Charter.
+	return briefing_record_label != null and briefing_record_label.visible and (
+		briefing_record_label.autowrap_mode != TextServer.AUTOWRAP_OFF or is_keep_running_switch()
+	)
+
+
 func _queue_fit_charter_briefing() -> void:
-	if _charter_briefing_fit_queued or briefing_record_label == null or not briefing_record_label.visible or briefing_record_label.autowrap_mode == TextServer.AUTOWRAP_OFF:
+	if _charter_briefing_fit_queued or not _needs_briefing_fit():
 		return
 	_charter_briefing_fit_queued = true
 	_fit_charter_briefing.call_deferred()
@@ -5061,7 +5205,7 @@ func _queue_fit_charter_briefing() -> void:
 
 func _fit_charter_briefing() -> void:
 	_charter_briefing_fit_queued = false
-	if not briefing_record_label.visible or briefing_record_label.autowrap_mode == TextServer.AUTOWRAP_OFF:
+	if not _needs_briefing_fit():
 		return
 	# Rank, Best and charter share the existing label. Once wrapping has settled, reserve their
 	# actual height and let the existing scrolling checklist use the space left on the screen.
@@ -5079,13 +5223,13 @@ func _fit_charter_briefing() -> void:
 
 
 func is_briefing_collapsed() -> bool:
-	return is_continue_offered() and not _briefing_expanded
+	return (is_continue_offered() or _switch_blocked) and not _briefing_expanded
 
 
 # BRIEFING ▸ / ▾: show or fold the full REQUIRED list on the returning card. Reads nothing from disk
 # beyond the same peek, writes nothing, and keeps focus on the toggle.
 func toggle_briefing_expanded() -> void:
-	if not is_continue_offered():
+	if not is_continue_offered() and not _switch_blocked:
 		return
 	_briefing_expanded = not _briefing_expanded
 	_refresh_briefing_presentation()
@@ -5135,6 +5279,9 @@ func continue_day(snapshot: Dictionary) -> int:
 
 
 func _on_continue_pressed() -> void:
+	if is_keep_running_switch():
+		continue_switch()
+		return
 	if not is_continue_offered():
 		return
 	# The same door as LOAD: away replay and WELCOME BACK come from load_game itself.
@@ -5160,6 +5307,12 @@ func continue_can_keep_running() -> bool:
 
 
 func _on_begin_pressed() -> void:
+	if not briefing_begin_button.is_visible_in_tree() or briefing_begin_button.disabled:
+		return
+	if is_new_shift_confirm_open() or is_wing_ledger_open() or is_away_card_open() or game.away_active():
+		return
+	if is_keep_running_switch() and not _verify_switch():
+		return
 	if new_shift_needs_confirm():
 		_open_new_shift_confirm()
 		return
@@ -5172,8 +5325,19 @@ func is_new_shift_confirm_open() -> bool:
 
 func _open_new_shift_confirm() -> void:
 	var day := continue_day(_continue_snapshot)
-	# Two deliberate lines, each short enough never to wrap, so no word is ever left alone on a row.
-	briefing_confirm_label.text = ("Start a new shift?\nYour Day %d win can still keep running." if continue_can_keep_running() else "Start a new shift?\nYour Day %d vault will be replaced.") % day
+	if is_keep_running_switch():
+		briefing_confirm_label.text = "Start %s?\nYour Day %d vault has one save.\nStarting replaces its checkpoint.\nSAVE or Day 2 replaces the vault." % [wing_id(game.wing_seed, game.sublevel), day]
+	else:
+		briefing_confirm_label.text = ("Start a new shift?\nYour Day %d win can still keep running." if continue_can_keep_running() else "Start a new shift?\nYour Day %d vault will be replaced.") % day
+	_show_shift_confirm("START NEW SHIFT")
+
+
+func _show_shift_confirm(action: String) -> void:
+	briefing_confirm_ok_button.text = action
+	briefing_confirm_error.visible = false
+	# Release any height the previous error message added.
+	briefing_confirm_panel.offset_top = -62.0
+	briefing_confirm_panel.offset_bottom = 62.0
 	briefing_confirm_overlay.visible = true
 	_configure_briefing_focus(true)
 	# Cancel is the default: a stray Enter keeps the vault.
@@ -5181,6 +5345,9 @@ func _open_new_shift_confirm() -> void:
 
 
 func _close_new_shift_confirm() -> void:
+	if _saving_to_switch:
+		_saving_to_switch = false
+		briefing_overlay.visible = false
 	if briefing_confirm_overlay != null:
 		briefing_confirm_overlay.visible = false
 
@@ -5188,13 +5355,25 @@ func _close_new_shift_confirm() -> void:
 func cancel_new_shift() -> void:
 	if not is_new_shift_confirm_open():
 		return
+	if _saving_to_switch:
+		_close_new_shift_confirm()
+		game.user_paused = _before_switch_paused
+		game.simulation_speed = _before_switch_speed
+		menu_new_wing_button.grab_focus()
+		return
 	_close_new_shift_confirm()
 	_configure_briefing_focus(true)
 	briefing_begin_button.grab_focus()
 
 
 func _confirm_new_shift() -> void:
-	_close_new_shift_confirm()
+	if not is_new_shift_confirm_open() or game.away_active() or is_away_card_open():
+		return
+	if _saving_to_switch:
+		_save_and_choose()
+		return
+	if not is_keep_running_switch():
+		_close_new_shift_confirm()
 	game.begin_shift()
 
 
@@ -5772,6 +5951,13 @@ func _fit_away_card() -> void:
 
 
 func _show_away_card() -> void:
+	menu_new_wing_button.visible = false
+	_close_new_shift_confirm()
+	wing_ledger_overlay.visible = false
+	if is_keep_running_switch():
+		game.equipped_perk = _before_switch_perk
+		game.tutorial_open = false
+		show_briefing(false)
 	_fit_away_card()
 	# The BUILD palette would show through under the card; hide it until the card closes.
 	if architect_panel.visible:
@@ -6184,7 +6370,8 @@ func _on_away_finished(report: Dictionary) -> void:
 			line.add_theme_color_override("font_color", style[1])
 	away_button_row.visible = true
 	_show_away_card()
-	away_resume_button.grab_focus()
+	_configure_briefing_focus(false)
+	_focus_first_briefing_control(false)
 
 
 func _close_away_card(resume: bool) -> void:

@@ -108,6 +108,12 @@ var save_refused_newer := false
 enum WriteOutcome { NONE, OK, FAILED, REFUSED_NEWER }
 var _primary_write := WriteOutcome.NONE
 var _checkpoint_write := WriteOutcome.NONE
+# Protection belongs to the primary slot across wings, until a manual SAVE or LOAD of it succeeds.
+var _protect_external_save := false
+# Present only during the synchronous SAVE & CHOOSE write.
+var _switch_submission := {}
+# The verified primary outlives the chooser, including a new wing's Day 1 checkpoint.
+var _session_departure := {}
 # The win sentence belongs to the finish or a manual retry, not unrelated writes.
 var outcome_save_refused := false
 var outcome_save_failed := false
@@ -872,12 +878,20 @@ func begin_shift() -> void:
 		return
 	if ended or outcome == "death":
 		return
+	# A switch must be able to stay on the chooser if its Day 1 checkpoint fails.
+	var switching := player_orders.is_keep_running_switch()
+	if switching:
+		if not player_orders.can_commit_switch():
+			return
+		if not _save_day_checkpoint() or _checkpoint_write != WriteOutcome.OK:
+			player_orders.switch_checkpoint_failed(_checkpoint_write == WriteOutcome.REFUSED_NEWER)
+			return
 	tutorial_open = false
 	user_paused = false
 	player_orders.show_briefing(false)
 	status_message = "YOU designate dig/build. THEY auto-claim Dig/Haul/Craft/Cook from defaults (P optional)."
 	status_message_left = 10.0
-	if day_cycle.elapsed_seconds == 0.0:
+	if not switching and day_cycle.elapsed_seconds == 0.0:
 		_save_day_checkpoint()
 
 
@@ -1710,10 +1724,19 @@ func save_game(show_message := true, path := "") -> bool:
 	if away_active():
 		return false
 	var target := save_path if path == "" else path
-	var result := save_load.save_snapshot(create_snapshot(), target)
+	if target == save_path and _protect_external_save and not show_message:
+		_primary_write = WriteOutcome.FAILED
+		save_refused_newer = false
+		return false
+	var switching := target == save_path and show_message and not _switch_submission.is_empty()
+	var result := save_load.save_snapshot(_switch_submission if switching else create_snapshot(), target)
 	var written := _write_outcome(result)
 	if target == save_path:
 		_primary_write = written
+		if written == WriteOutcome.OK:
+			_session_departure = {}
+			# A departure write is provisional until its primary has been verified.
+			_protect_external_save = switching
 		# Manual feedback supersedes any queued result. Only a successful retry
 		# resolves a primary failure, and it never announces autosave recovery.
 		if show_message or (written == WriteOutcome.OK and _pending_save_warning == PRIMARY_WARNING):
@@ -1749,10 +1772,12 @@ func peek_save(path := "") -> Dictionary:
 	return {}
 
 
-# Seconds the away clock says have passed since a keep-running save, exactly as load_game decides
-# whether to replay; 0 when LOAD would not replay.
+# Seconds an ordinary LOAD would count since a Keep Running save.
 func peek_away_seconds(snapshot: Dictionary) -> int:
 	if not snapshot.has(AWAY_KEY) or not snapshot.has(KEEP_RUNNING_KEY):
+		return 0
+	# A clock rollback can put this session's departure before the session start.
+	if snapshot == _session_departure:
 		return 0
 	if not VaultAway.is_eligible(true, bool(snapshot.get("ended", false)), str(snapshot.get("outcome", ""))):
 		return 0
@@ -1761,17 +1786,97 @@ func peek_away_seconds(snapshot: Dictionary) -> int:
 	return now - saved_at if saved_at < _away_session_start and now > saved_at else 0
 
 
-func load_game(path := "") -> bool:
+# Ordinary LOAD can recover a backup or a legacy file. Switching specifically requires
+# the primary we just saved, even when one of those fallbacks is identical.
+func peek_switch_primary() -> Dictionary:
+	var snapshot := peek_save()
+	return snapshot if _from_primary(snapshot) else {}
+
+
+func _from_primary(snapshot: Dictionary) -> bool:
+	return not snapshot.is_empty() and save_load._read_snapshot(save_path).get("snapshot", {}) == snapshot
+
+
+func save_switch_vault() -> Dictionary:
+	# Compare against the exact submission, including saved_at. Reading the clock
+	# again here could reject a valid write or accept a stale copy.
+	var submitted := create_snapshot()
+	_switch_submission = submitted
+	var saved := save_game(true)
+	var written := _primary_write
+	_switch_submission = {}
+	if not saved or written != WriteOutcome.OK:
+		status_message = SaveLoad.NEWER_MESSAGE if written == WriteOutcome.REFUSED_NEWER else "Could not save this vault. Stay here and try again."
+		return {}
+	var snapshot := peek_switch_primary()
+	if (
+		not snapshot.has(KEEP_RUNNING_KEY) or snapshot.get("ended", true) or snapshot.get("outcome") != ""
+		or _snapshot_wing_seed(snapshot) != wing_seed or _snapshot_sublevel(snapshot) != sublevel
+		or float(snapshot[KEEP_RUNNING_KEY].seconds) != keep_running_seconds
+		or not _matches_saved_value(submitted, snapshot)
+	):
+		_protect_external_save = true
+		status_message = "Could not verify the save. Your vault is still open."
+		status_message_left = 4.0
+		return {}
+	_session_departure = snapshot.duplicate(true)
+	_protect_external_save = false
+	return snapshot
+
+
+# JSON reads integers as floats. Compare leaves directly so SaveLoad's restored
+# full-precision floats never go through another decimal conversion.
+static func _matches_saved_value(live: Variant, saved: Variant) -> bool:
+	if live is int and saved is float:
+		return float(live) == saved
+	if typeof(live) != typeof(saved):
+		return false
+	if live is Dictionary:
+		if live.size() != saved.size():
+			return false
+		for key: Variant in live:
+			if not saved.has(key) or not _matches_saved_value(live[key], saved[key]):
+				return false
+		return true
+	if live is Array:
+		if live.size() != saved.size():
+			return false
+		for index in live.size():
+			if not _matches_saved_value(live[index], saved[index]):
+				return false
+		return true
+	return live == saved
+
+
+func recover_switch_vault(snapshot: Dictionary) -> bool:
+	if away_active() or not apply_snapshot(snapshot):
+		return false
+	_protect_external_save = true
+	tutorial_open = false
+	user_paused = true
+	player_orders.show_briefing(false)
+	status_message = "Vault restored from memory. Disk save untouched. Use MENU → SAVE to resume autosaving."
+	status_message_left = 10.0
+	return true
+
+
+func load_game(path := "", expected: Dictionary = {}) -> bool:
 	if away_active():
 		return false
-	var result := save_load.load_snapshot(save_path if path == "" else path)
+	var target := save_path if path == "" else path
+	var result := save_load.load_snapshot(target)
 	status_message = str(result.message)
 	status_message_left = 5.0
 	if not bool(result.ok):
 		return false
+	# The file can change between the chooser's peek and LOAD's own read.
+	if not expected.is_empty() and (result.snapshot != expected or not _from_primary(result.snapshot)):
+		return false
 	if not apply_snapshot(result.snapshot):
 		status_message = "The save did not contain a valid vault wing."
 		return false
+	if target == save_path:
+		_protect_external_save = false
 	if ended:
 		# A restored outcome keeps its actions; only failed LOADs need fresh feedback.
 		_outcome_status_serial = _status_message_serial
@@ -1784,11 +1889,9 @@ func load_game(path := "") -> bool:
 		player_orders.show_outcome(outcome == "win", get_alive_count())
 	else:
 		player_orders.hide_outcome()
-	if VaultAway.is_eligible(keep_running, ended, outcome) and result.snapshot.has(AWAY_KEY):
-		var saved_at := int(result.snapshot[AWAY_KEY].saved_at)
-		var now := _away_now()
-		if saved_at < _away_session_start and now > saved_at:
-			start_away_catchup(VaultAway.ticks_for(now - saved_at), now - saved_at)
+	var seconds := peek_away_seconds(result.snapshot)
+	if seconds > 0:
+		start_away_catchup(VaultAway.ticks_for(seconds), seconds)
 	return true
 
 
@@ -2781,12 +2884,17 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if player_orders != null and player_orders.is_briefing_open():
+		if player_orders.is_away_card_open() and event.is_action_pressed("cancel_order"):
+			get_viewport().set_input_as_handled()
+			return
 		# ESC on "Start a new shift?" is Cancel; it never closes the launch briefing itself.
 		# ESC on WING LEDGER closes the ledger only; the briefing under it stays open.
 		if player_orders.is_wing_ledger_open() and event.is_action_pressed("cancel_order"):
 			player_orders.show_wing_ledger(false)
 		elif player_orders.is_new_shift_confirm_open() and event.is_action_pressed("cancel_order"):
 			player_orders.cancel_new_shift()
+		elif player_orders.is_keep_running_switch() and event.is_action_pressed("cancel_order"):
+			player_orders.continue_switch()
 		elif player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
 			player_orders.show_briefing(false)
 		if event.is_action_pressed("cancel_order") or event.is_action_pressed("pause_game"):
@@ -2812,7 +2920,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if player_orders.is_briefing_open():
-		if player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
+		if not player_orders.is_away_card_open() and player_orders.is_help_open() and event.is_action_pressed("cancel_order"):
 			player_orders.show_briefing(false)
 		get_viewport().set_input_as_handled()
 		return
