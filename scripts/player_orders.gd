@@ -6321,6 +6321,15 @@ func _tip_naming_sidebar_build(tip: String, cause: String) -> String:
 	return tip
 
 
+func refresh_win_text(survivors: int) -> void:
+	var sentence := "Your local victory state has been saved."
+	if game.outcome_save_refused:
+		sentence = "This build did not save over a newer save."
+	elif game.outcome_save_failed:
+		sentence = "Win not saved. Retry with MENU → SAVE."
+	outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. %s" % [survivors, "" if survivors == 1 else "s", sentence]
+
+
 func show_outcome(won: bool, survivors: int) -> void:
 	outcome_replay_button.visible = game.wing_seed != 0
 	show_briefing(false)
@@ -6350,7 +6359,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 	if won:
 		outcome_title.text = "SEAL STABILIZED"
 		outcome_title.add_theme_color_override("font_color", Color("75d4b4"))
-		outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. %s" % [survivors, "" if survivors == 1 else "s", "This build did not save over a newer save." if game.outcome_save_refused else "Your local victory state has been saved."]
+		refresh_win_text(survivors)
 		var grade := crew_grade()
 		outcome_grade.text = format_crew_grade(grade)
 		outcome_grade.add_theme_color_override("font_color", CREW_GRADE_COLORS[int(grade["stars"]) - 1])

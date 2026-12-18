@@ -86,6 +86,7 @@ run_godot_check fabricator-save --script res://tests/test_fabricator_save.gd
 run_godot_check fabricator-away --script res://tests/test_fabricator_away.gd
 run_godot_check fabricator-ui --script res://tests/test_fabricator_ui.gd
 run_godot_check save-gate --script res://tests/test_save_gate.gd
+run_godot_check save-feedback --script res://tests/test_save_feedback.gd
 run_godot_check auto-fit --script res://tests/test_auto_fit.gd
 run_godot_check auto-fit-away --script res://tests/test_auto_fit_away.gd
 run_godot_check endgame-polish-ui --script res://tests/test_endgame_polish_ui.gd

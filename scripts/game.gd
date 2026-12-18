@@ -105,8 +105,18 @@ var save_path := SaveLoad.DEFAULT_PATH
 var checkpoint_path := SaveLoad.CHECKPOINT_PATH
 # The last save_game / day-checkpoint write was refused because its slot holds a newer save.
 var save_refused_newer := false
-# The win's save was refused that way: the outcome sentence must not claim it was saved.
+enum WriteOutcome { NONE, OK, FAILED, REFUSED_NEWER }
+var _primary_write := WriteOutcome.NONE
+var _checkpoint_write := WriteOutcome.NONE
+# The win sentence belongs to the finish or a manual retry, not unrelated writes.
 var outcome_save_refused := false
+var outcome_save_failed := false
+const PRIMARY_WARNING := "Progress not saved. Retry with MENU → SAVE."
+const CHECKPOINT_WARNING := "Wing saved. Day checkpoint failed."
+const SAVE_RECOVERY := "Autosave working again."
+var _autosave_failure := ""
+var _autosave_needs_recovery := false
+var _pending_save_warning := ""
 var _wing_records: WingRecords = null
 # Records + ladder C3: this run's record as written at the finish transition, for the outcome
 # panel's NEW RECORD mark. Transient: never saved, cleared by NEW WING and LOAD.
@@ -191,6 +201,7 @@ var death_recap := {}
 var _status_message_serial := 0
 var _outcome_status_serial := 0
 var _contract_done_status_serial := -1
+var _breach_or_milestone_serial := -1
 var status_message := "Select DIG and mark rock beside the chamber.":
 	set(value):
 		status_message = value
@@ -456,6 +467,7 @@ func _process(delta: float) -> void:
 			if is_simulation_paused():
 				_simulation_accumulator = 0.0
 				break
+	_flush_save_warning()
 	player_orders.refresh()
 
 
@@ -474,8 +486,11 @@ func away_active() -> bool:
 
 
 func acknowledge_away(resume: bool) -> void:
-	if not away_active() and resume:
+	if away_active():
+		return
+	if resume:
 		user_paused = false
+	_flush_save_warning()
 
 
 func _notification(what: int) -> void:
@@ -657,8 +672,7 @@ func _finish_away_catchup() -> void:
 		_away_report.charter_star = _record_progress(annex_done)
 		_away_report.fabricator_unlocked_away = VaultGame.FABRICATOR_UNLOCK_RANK in _away_report.contracts
 	_refresh_milestone_status()
-	_save_day_checkpoint()
-	save_game(false)
+	_save_keep_running_progress()
 	_away_backup = {}
 	away_finished.emit(_away_report.duplicate(true))
 
@@ -1685,11 +1699,34 @@ func get_completed_building_count(kind: int, exclude_core := false) -> int:
 	return count
 
 
+func _write_outcome(result: Dictionary) -> WriteOutcome:
+	save_refused_newer = bool(result.get("newer", false))
+	if save_refused_newer:
+		return WriteOutcome.REFUSED_NEWER
+	return WriteOutcome.OK if result.ok else WriteOutcome.FAILED
+
+
 func save_game(show_message := true, path := "") -> bool:
 	if away_active():
 		return false
-	var result := save_load.save_snapshot(create_snapshot(), save_path if path == "" else path)
-	save_refused_newer = bool(result.get("newer", false))
+	var target := save_path if path == "" else path
+	var result := save_load.save_snapshot(create_snapshot(), target)
+	var written := _write_outcome(result)
+	if target == save_path:
+		_primary_write = written
+		# Manual feedback supersedes any queued result. Only a successful retry
+		# resolves a primary failure, and it never announces autosave recovery.
+		if show_message or (written == WriteOutcome.OK and _pending_save_warning == PRIMARY_WARNING):
+			_pending_save_warning = ""
+		if show_message:
+			if written == WriteOutcome.OK and _autosave_failure == PRIMARY_WARNING:
+				_autosave_failure = ""
+			if ended and outcome == "win":
+				outcome_save_refused = save_refused_newer
+				outcome_save_failed = written == WriteOutcome.FAILED
+				player_orders.refresh_win_text(get_alive_count())
+	elif target == checkpoint_path:
+		_checkpoint_write = written
 	if show_message:
 		status_message = str(result.message)
 		status_message_left = 4.0
@@ -1732,8 +1769,6 @@ func load_game(path := "") -> bool:
 	status_message_left = 5.0
 	if not bool(result.ok):
 		return false
-	# A loaded outcome was saved by definition.
-	outcome_save_refused = false
 	if not apply_snapshot(result.snapshot):
 		status_message = "The save did not contain a valid vault wing."
 		return false
@@ -3036,6 +3071,8 @@ func _on_resident_died(resident: VaultResident) -> void:
 func _finish_death() -> void:
 	if ended:
 		return
+	if not away_active():
+		_pending_save_warning = ""
 	# This recap is a recoverable interruption, not a finished or won wing.
 	ended = false
 	outcome = "death"
@@ -3077,11 +3114,51 @@ func resume_after_death() -> bool:
 
 
 func _save_day_checkpoint() -> bool:
-	if away_active():
-		return false
-	var result := save_load.save_snapshot(create_snapshot(), checkpoint_path)
-	save_refused_newer = bool(result.get("newer", false))
-	return bool(result.ok)
+	return save_game(false, checkpoint_path)
+
+
+func _save_progress() -> String:
+	_save_day_checkpoint()
+	save_game(false)
+	if _primary_write == WriteOutcome.FAILED:
+		return PRIMARY_WARNING
+	if _primary_write == WriteOutcome.OK and _checkpoint_write == WriteOutcome.FAILED:
+		return CHECKPOINT_WARNING
+	return ""
+
+
+func _save_keep_running_progress() -> void:
+	var failure := _save_progress()
+	if not failure.is_empty():
+		_autosave_needs_recovery = true
+		if failure == _autosave_failure:
+			return
+		_autosave_failure = failure
+		_pending_save_warning = failure
+	else:
+		# A refusal ends duplicate suppression. Only two successful writes recover.
+		_autosave_failure = ""
+		if _primary_write != WriteOutcome.OK or _checkpoint_write != WriteOutcome.OK:
+			_pending_save_warning = ""
+		elif _autosave_needs_recovery:
+			_autosave_needs_recovery = false
+			_pending_save_warning = SAVE_RECOVERY
+		elif _pending_save_warning != SAVE_RECOVERY:
+			_pending_save_warning = ""
+	_flush_save_warning()
+
+
+func _flush_save_warning() -> void:
+	if _pending_save_warning.is_empty() or player_orders.is_away_card_open():
+		return
+	if breach_system.is_response_active() or _showing_contract_done_status():
+		return
+	var guarded_day_start := not keep_running and breach_system.is_sealed()
+	if status_message_left > 0.0 and (guarded_day_start or _status_message_serial == _breach_or_milestone_serial):
+		return
+	status_message = _pending_save_warning
+	status_message_left = 3.0
+	_pending_save_warning = ""
 
 
 # Read-only: inspect the same snapshot Retry will apply, including backup recovery.
@@ -3261,18 +3338,15 @@ func _on_day_started(_day: int) -> void:
 		# The cache reveal is simulation; the saves and status are not, so a replay skips them.
 		if away_active():
 			return
-		var checkpoint_saved := _save_day_checkpoint()
-		var refused := save_refused_newer
-		var saved := save_game(false)
-		refused = refused or save_refused_newer
+		_pending_save_warning = _save_progress()
 		if breach_system.is_response_active() or (breach_system.is_sealed() and status_message_left > 0.0):
 			return
-		if refused:
-			status_message = SaveLoad.NEWER_MESSAGE
-			status_message_left = 3.0
-		elif checkpoint_saved and saved:
-			status_message = "Cycle checkpoint saved locally."
-			status_message_left = 3.0
+		if not _pending_save_warning.is_empty():
+			_flush_save_warning()
+			return
+		var refused := _primary_write == WriteOutcome.REFUSED_NEWER or _checkpoint_write == WriteOutcome.REFUSED_NEWER
+		status_message = SaveLoad.NEWER_MESSAGE if refused else "Cycle checkpoint saved locally."
+		status_message_left = 3.0
 
 
 func _on_power_brownout_started(new_shed_count: int, new_shed_demand: int) -> void:
@@ -3304,18 +3378,21 @@ func _on_breach_warning_started() -> void:
 	player_orders.show_breach_warning(true)
 	status_message = "PRESSURE WARNING: patch the hatch before it starts venting vault oxygen."
 	status_message_left = BreachSystem.GRACE_SECONDS
+	_breach_or_milestone_serial = _status_message_serial
 
 
 func _on_breach_opened() -> void:
 	player_orders.show_breach_warning(false)
 	status_message = "BREACH OPEN: vault oxygen is venting until the hatch is patched."
 	status_message_left = 12.0
+	_breach_or_milestone_serial = _status_message_serial
 
 
 func _on_breach_sealed() -> void:
 	player_orders.show_breach_warning(false)
 	status_message = "FIRST BREACH CONTAINED: oxygen loss stopped; verify life support recovery."
 	status_message_left = 8.0
+	_breach_or_milestone_serial = _status_message_serial
 
 
 func has_post_outcome_status() -> bool:
@@ -3330,8 +3407,10 @@ func _finish_win() -> void:
 	outcome = "win"
 	user_paused = true
 	_record_finish(true)
+	_pending_save_warning = ""
 	save_game(false)
 	outcome_save_refused = save_refused_newer
+	outcome_save_failed = _primary_write == WriteOutcome.FAILED
 	player_orders.show_outcome(true, get_alive_count())
 	game_won.emit(get_alive_count())
 
@@ -3339,6 +3418,8 @@ func _finish_win() -> void:
 func _finish_loss() -> void:
 	if ended:
 		return
+	if not away_active():
+		_pending_save_warning = ""
 	ended = true
 	_outcome_status_serial = _status_message_serial
 	outcome = "loss"
@@ -3430,13 +3511,14 @@ func start_keep_running() -> bool:
 	outcome = ""
 	user_paused = false
 	player_orders.hide_outcome()
+	_refresh_milestone_status()
+	_save_keep_running_progress()
+	if not _autosave_failure.is_empty():
+		return true
 	status_message = "Keep running: the seal win is recorded. The vault carries on."
 	if charter_marks > 0:
 		status_message = "Keep running: charter +%d Prime marks at rank 5." % charter_marks
 	status_message_left = 5.0
-	_refresh_milestone_status()
-	_save_day_checkpoint()
-	save_game(false)
 	return true
 
 
@@ -3465,8 +3547,7 @@ func _advance_keep_running(delta_seconds: float) -> void:
 		_advance_milestones(fed)
 		_record_progress()
 		if not away_active():
-			_save_day_checkpoint()
-			save_game(false)
+			_save_keep_running_progress()
 
 
 # Keep running owns the seek threshold: 45 while the won vault runs on, the pre-win 35 otherwise.
@@ -3479,6 +3560,17 @@ func _apply_recreation_seek() -> void:
 
 func _reset_keep_running() -> void:
 	_contract_done_status_serial = -1
+	_breach_or_milestone_serial = -1
+	# A loaded win was saved by definition. An away rollback stays in the same
+	# session, so its settlement still compares against the prior autosave.
+	outcome_save_refused = false
+	outcome_save_failed = false
+	_primary_write = WriteOutcome.NONE
+	_checkpoint_write = WriteOutcome.NONE
+	if not away_active():
+		_autosave_failure = ""
+		_autosave_needs_recovery = false
+		_pending_save_warning = ""
 	keep_running = false
 	keep_running_seconds = 0.0
 	charter_marks = 0
@@ -3560,6 +3652,7 @@ func _advance_milestones(feast_fired: bool) -> void:
 			food_system.add_salvage(reward)
 			status_message = milestone_last_claim_text
 			status_message_left = 6.0
+			_breach_or_milestone_serial = _status_message_serial
 			milestone_banner_left = 30.0
 	# Refresh once per rollover, including days without a claim; signals see the new card state.
 	_refresh_milestone_status()
@@ -3916,6 +4009,7 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 	var message := status_message
 	var left := status_message_left
 	var keep_done_status := _showing_contract_done_status()
+	var keep_protected_status := _status_message_serial == _breach_or_milestone_serial
 	var placed: Array[int] = []
 	for index in kinds.size():
 		var before := buildings.size()
@@ -3930,6 +4024,8 @@ func _advance_cook_auto_food(delta_seconds: float) -> void:
 	status_message_left = left
 	if keep_done_status:
 		_contract_done_status_serial = _status_message_serial
+	if keep_protected_status:
+		_breach_or_milestone_serial = _status_message_serial
 
 
 # The first build the Cook would queue right now, or -1.
