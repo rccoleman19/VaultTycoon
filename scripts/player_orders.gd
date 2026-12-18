@@ -5849,6 +5849,10 @@ func _away_contract_suffix(report: Dictionary) -> String:
 
 # [text, style] pairs for the WELCOME BACK card, in order. Only lines that say something: no 0-day or +0 lines.
 func away_summary(report: Dictionary) -> Array:
+	return _away_summary_lines(report, false)
+
+
+func _away_summary_lines(report: Dictionary, fit_to_card: bool) -> Array:
 	if bool(report.get("rolled_back", false)):
 		return [[AWAY_STEADY_TEXT, "lead"]]
 	var lines: Array = []
@@ -5940,15 +5944,15 @@ func away_summary(report: Dictionary) -> Array:
 	if days > 0:
 		var duration := "%d day%s" % [days, "" if days == 1 else "s"]
 		var span := "Day %d → Day %d" % [int(report.day_from), int(report.day_to)]
-		# Overtime already uses a single intro. Only an added expansion row can
-		# trigger further cuts, even when a legacy summary exceeds the label count.
-		var compact := not expansion.is_empty() and lines.size() + 2 > AWAY_CARD_LINES
-		if compact:
-			if lines.size() + 1 > AWAY_CARD_LINES and subtotal >= 0:
+		# Public summaries compact only for expansion. The card must also fit legacy reports.
+		var intro_rows := 1 if paid else 2
+		if (fit_to_card or not expansion.is_empty()) and lines.size() + intro_rows > AWAY_CARD_LINES:
+			intro_rows = 1
+			if lines.size() + intro_rows > AWAY_CARD_LINES and subtotal >= 0:
 				lines.remove_at(subtotal)
-			if lines.size() + 1 > AWAY_CARD_LINES:
+			if lines.size() + intro_rows > AWAY_CARD_LINES:
 				_compact_away_production(lines, production_start, gains, earned, report)
-		if paid or compact:
+		if intro_rows == 1:
 			lines.push_front(["Vault ran %s · %s" % [duration, span], "lead"])
 		else:
 			lines.push_front([span, "muted"])
@@ -5971,6 +5975,9 @@ func _compact_away_production(lines: Array, start: int, gains: Array[String], ea
 			pieces.append("+%d part%s" % [made, "" if made == 1 else "s"])
 		if fitted > 0:
 			pieces.append("%d Mk III fitted" % fitted)
+	if pieces.is_empty():
+		return
+	# Reserve one slot each for the intro and the folded production row.
 	if lines.size() + 2 > AWAY_CARD_LINES and not gains.is_empty():
 		pieces.push_front(" · ".join(gains))
 		lines.remove_at(0)
@@ -6088,7 +6095,7 @@ func _on_away_finished(report: Dictionary) -> void:
 	away_subtitle.visible = true
 	away_bar.visible = false
 	away_day_label.visible = false
-	var lines := away_summary(report)
+	var lines := _away_summary_lines(report, true)
 	for index in away_lines.size():
 		var line := away_lines[index]
 		var shown := index < lines.size()
