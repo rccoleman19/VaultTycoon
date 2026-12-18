@@ -289,7 +289,7 @@ func _test_next() -> void:
 	var fab := _fabricator(game)
 	fab.powered = false
 	_assert_equal(_step(game).text, "Next: YOU power the Fabricator · THEY make parts", "b: power it")
-	_assert_equal(_step(game).tool, "select", "with select")
+	_assert_equal(_step(game).tool, "generator", "with generator")
 	fab.manually_disabled = true
 	_assert_false(str(_step(game).text).contains("Fabricator"), "a disabled Fabricator never nags")
 	fab.manually_disabled = false

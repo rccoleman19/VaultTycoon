@@ -217,7 +217,7 @@ func _fabrication(game: VaultGame) -> void:
 	var fab := _add(game, VaultBuilding.Kind.FABRICATOR)
 	game.power_grid.recalculate(game.buildings)
 	_assert_true(game.power_grid.is_building_shed(fab.building_id), "only the Fabricator lacks power")
-	await _action(game, PlayerOrders.FABRICATOR_NEXT.power)
+	await _action(game, PlayerOrders.FABRICATOR_NEXT.power, "generator")
 	game.food_system.salvage = 0
 	fab.manually_disabled = true
 	game.power_grid.recalculate(game.buildings)

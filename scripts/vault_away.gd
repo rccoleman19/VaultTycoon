@@ -120,6 +120,8 @@ static func empty_report() -> Dictionary:
 		"auto_fitted": 0,
 		"recruits": recruits,
 		"contracts": contracts,
+		"charter_star": false,
+		"fabricator_unlocked_away": false,
 		"lowest_mood": 0,
 		"lowest_name": "",
 		"all_steady": false,

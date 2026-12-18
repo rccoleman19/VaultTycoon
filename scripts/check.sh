@@ -92,6 +92,7 @@ run_godot_check endgame-polish-ui --script res://tests/test_endgame_polish_ui.gd
 run_godot_check charter-records --script res://tests/test_charter_records.gd
 run_godot_check charter --script res://tests/test_charter.gd
 run_godot_check charter-ui --script res://tests/test_charter_ui.gd
+run_godot_check rank13-payoff --script res://tests/test_rank13_payoff.gd
 run_godot_check away-overtime --script res://tests/test_away_overtime.gd
 run_godot_check wing-ledger --script res://tests/test_wing_ledger.gd
 run_godot_check vault-audio --script res://tests/test_vault_audio.gd

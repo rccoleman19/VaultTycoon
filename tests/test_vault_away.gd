@@ -179,6 +179,7 @@ func _test_empty_away_report() -> void:
 		"away_seconds": 0, "credited_ticks": 0, "ran_ticks": 0, "capped": false,
 		"day_from": 0, "day_to": 0, "meals_delta": 0, "salvage_delta": 0,
 		"claims": [], "claimed_salvage": 0, "feasts": 0, "reclaimed_salvage": 0, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0, "auto_fitted": 0, "recruits": [], "contracts": [],
+		"charter_star": false, "fabricator_unlocked_away": false,
 		"lowest_mood": 0, "lowest_name": "", "all_steady": false,
 		"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": false,
 		"overtime_seconds": 0, "overtime_salvage": 0,

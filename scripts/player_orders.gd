@@ -3404,6 +3404,10 @@ func _choose_salvage_next_step(step: Dictionary) -> Dictionary:
 	if target != null and target.get_upgrade_cost() <= postseal_spendable and str(step.get("tool", "")) != "dig":
 		step.text = "Next: YOU spend %d: fit %s Mk II" % [target.get_upgrade_cost(), ALSO_NAMES[target.kind]] + _next_in_progress_suffix(step.get("in_progress", []))
 		step["help"] = "Select the %s and fit Mk II in its inspector." % VaultBuilding.KIND_NAMES[target.kind]
+		if target.kind == VaultBuilding.Kind.RECLAIMER:
+			var bridge_help := _reclaimer_bridge_help()
+			if not bridge_help.is_empty():
+				step["help"] = bridge_help
 		step["tool"] = "select"
 		step["action"] = "spend"
 		return step
@@ -5836,6 +5840,13 @@ func _away_expansion_line(report: Dictionary) -> Array:
 	return [text, "muted"]
 
 
+func _away_contract_suffix(report: Dictionary) -> String:
+	var suffix := " · Fabricator unlocked" if report.get("fabricator_unlocked_away", false) else ""
+	if report.get("charter_star", false):
+		suffix += " · CHARTER STAR"
+	return suffix
+
+
 # [text, style] pairs for the WELCOME BACK card, in order. Only lines that say something: no 0-day or +0 lines.
 func away_summary(report: Dictionary) -> Array:
 	if bool(report.get("rolled_back", false)):
@@ -5846,6 +5857,8 @@ func away_summary(report: Dictionary) -> Array:
 	var expansion := _away_expansion_line(report)
 	var recruits: Array = report.get("recruits", [])
 	var contracts: Array = report.get("contracts", [])
+	var suffix := _away_contract_suffix(report)
+	var contract_text := VaultAway.contracts_line(contracts, game.charter_marks) + suffix if not contracts.is_empty() else ""
 	var earned := int(report.get("reclaimed_salvage", 0))
 	var parts := away_parts_line(report)
 	if days <= 0 and stop.is_empty():
@@ -5853,8 +5866,8 @@ func away_summary(report: Dictionary) -> Array:
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
 			if not expansion.is_empty():
 				lines.append(expansion)
-		if not contracts.is_empty():
-			lines.append([VaultAway.contracts_line(contracts, game.charter_marks), "reward"])
+		if not contract_text.is_empty():
+			lines.append([contract_text, "reward"])
 		if earned > 0:
 			lines.append(["Reclaimers earned +%d salvage" % earned, "muted"])
 		if not parts.is_empty():
@@ -5889,13 +5902,14 @@ func away_summary(report: Dictionary) -> Array:
 		lines.append([parts, "muted"])
 	# Same-day stops historically only show production and danger. Keep arrivals alongside funding.
 	var funded_wing := int(report.get("expansion_meals", 0)) > 0 or int(report.get("deep_wing_salvage", 0)) > 0
-	if days > 0 or not expansion.is_empty() or funded_wing:
+	var show_arrivals := days > 0 or not expansion.is_empty() or funded_wing
+	if show_arrivals:
 		if not recruits.is_empty():
 			lines.append([VaultAway.deep_wing_line(recruits), "reward"])
 		if not expansion.is_empty():
 			lines.append(expansion)
-		if not contracts.is_empty():
-			lines.append([VaultAway.contracts_line(contracts, game.charter_marks), "reward"])
+	if not contract_text.is_empty() and (show_arrivals or not suffix.is_empty()):
+		lines.append([contract_text, "reward"])
 	if days > 0:
 		var claims: Array = report.get("claims", [])
 		if not claims.is_empty():
@@ -6044,6 +6058,24 @@ func away_claims_line(claims: Array) -> String:
 	return text
 
 
+# Keep the full reward in the tooltip when only the numbers, rank and payoffs fit.
+func _away_contract_size(line: Label, report: Dictionary, size: int) -> int:
+	var payoff := not _away_contract_suffix(report).is_empty()
+	if not payoff and not line.text.contains(" Prime mark"):
+		return size
+	var font := line.get_theme_font("font")
+	# Keep the original shrink behaviour for flagless Prime mark rows.
+	var minimum := 13 if payoff else 1
+	if payoff and font.get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, minimum).x > AWAY_CONTENT_WIDTH:
+		line.tooltip_text = line.text
+		line.mouse_filter = Control.MOUSE_FILTER_PASS
+		var title := VaultGame.contract_title(int(report.contracts[-1]))
+		line.text = line.text.trim_prefix("Contracts done · ").replace(" " + title, "")
+	while size > minimum and font.get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > AWAY_CONTENT_WIDTH:
+		size -= 1
+	return size
+
+
 func _on_away_finished(report: Dictionary) -> void:
 	if game == null or not game.keep_running:
 		return
@@ -6051,6 +6083,8 @@ func _on_away_finished(report: Dictionary) -> void:
 	_paint_hud()
 	away_title.text = "WELCOME BACK"
 	away_subtitle.text = "You were away %s" % VaultAway.format_away(int(report.get("away_seconds", 0)))
+	if report.get("charter_star", false) and report.get("contracts", []).is_empty() and not report.get("rolled_back", false):
+		away_subtitle.text += " · CHARTER STAR"
 	away_subtitle.visible = true
 	away_bar.visible = false
 	away_day_label.visible = false
@@ -6060,13 +6094,14 @@ func _on_away_finished(report: Dictionary) -> void:
 		var shown := index < lines.size()
 		line.visible = shown
 		line.text = str(lines[index][0]) if shown else ""
+		line.tooltip_text = ""
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.remove_theme_font_size_override("font_size")
 		if shown:
 			var style: Array = AWAY_LINE_STYLES[lines[index][1]]
 			var font_size := int(style[0])
-			if line.text.begins_with("Contracts done · ") and line.text.contains(" Prime mark"):
-				var font := line.get_theme_font("font")
-				while font_size > 1 and font.get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > AWAY_CONTENT_WIDTH:
-					font_size -= 1
+			if line.text.begins_with("Contracts done · "):
+				font_size = _away_contract_size(line, report, font_size)
 			line.add_theme_font_size_override("font_size", font_size)
 			line.add_theme_color_override("font_color", style[1])
 	away_button_row.visible = true
@@ -8089,23 +8124,53 @@ func _expansion_step(mode: ExpansionMode) -> Dictionary:
 
 
 const FABRICATOR_NEXT := {
+	"bridge": "Next: YOU fit Reclaimer Mk II · THEN use %d parts" % VaultGame.RECLAIMER_MK3_PARTS,
 	"place": "Next: YOU place the Fabricator · THEY turn salvage into parts",
 	"power": "Next: YOU power the Fabricator · THEY make parts",
 	"fit": "Next: YOU fit a Reclaimer Mk III · THEY earn faster",
 }
 
 
-# {} when the Fabricator chain has nothing for the player to do right now. A manually disabled
-# Fabricator never nags; with little salvage the contract lines keep the step.
+# Stored parts can be used even without a running Fabricator. Any finished Mk II
+# already gives them a target, including one later in the list than a Mk I.
+func _reclaimer_bridge_help() -> String:
+	if not game.fabricator_unlocked() or game.fabricator_parts < VaultGame.RECLAIMER_MK3_PARTS:
+		return ""
+	var can_fit := false
+	for building: VaultBuilding in game.buildings:
+		if building.kind != VaultBuilding.Kind.RECLAIMER or not building.complete or building.is_emergency_core:
+			continue
+		if building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX:
+			return ""
+		if not can_fit and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_BASE:
+			can_fit = game.can_upgrade_building(building.building_id)
+	if not can_fit:
+		return ""
+	var help := "Select a Reclaimer and fit Mk II for %d salvage. " % VaultBuilding.RECLAIMER_MK2_COST
+	if game.fabricator_auto:
+		return help + "AUTO-FIT uses %d parts on the next tick." % VaultGame.RECLAIMER_MK3_PARTS
+	return help + "Then fit Mk III for %d parts." % VaultGame.RECLAIMER_MK3_PARTS
+
+
+# {} when the Fabricator chain has nothing for the player to do right now.
 func _fabricator_next_step() -> Dictionary:
 	if not game.fabricator_unlocked():
 		return {}
+	var bridge_help := _reclaimer_bridge_help()
+	if not bridge_help.is_empty():
+		return {"text": FABRICATOR_NEXT.bridge, "tool": "select", "help": bridge_help}
 	var fab := game.get_fabricator()
 	var place_cost := int(VaultBuilding.COSTS[VaultBuilding.Kind.FABRICATOR])
 	if fab == null and game.fabricator_parts_needed() > 0 and game.food_plan_spendable() >= place_cost:
 		return {"text": FABRICATOR_NEXT.place, "tool": FAB_TOOL}
 	if fab != null and fab.complete and not fab.powered and not fab.manually_disabled:
-		return {"text": FABRICATOR_NEXT.power, "tool": "select"}
+		if _unfinished_charge_count() > 0:
+			return _charge_finish_step()
+		return {
+			"text": FABRICATOR_NEXT.power,
+			"tool": "generator",
+			"help": "Place a Charge Node to add 7 power. The Fabricator needs 4.",
+		}
 	if not game.fabricator_auto and game.fabricator_parts >= VaultGame.RECLAIMER_MK3_PARTS:
 		for building: VaultBuilding in game.buildings:
 			if building.kind == VaultBuilding.Kind.RECLAIMER and building.complete and not building.is_emergency_core and building.upgrade_tier == VaultBuilding.UPGRADE_TIER_MAX:

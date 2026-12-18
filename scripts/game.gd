@@ -614,6 +614,8 @@ func _finish_away_catchup() -> void:
 		_away_report.annex_opened = false
 		_away_report.recruits.clear()
 		_away_report.contracts.clear()
+		_away_report.charter_star = false
+		_away_report.fabricator_unlocked_away = false
 		_away_report.fabricated_parts = 0
 		_away_report.contract_salvage = 0
 		_away_report.fabricator_salvage = 0
@@ -651,7 +653,8 @@ func _finish_away_catchup() -> void:
 	away_progress.emit(int(_away_report.ran_ticks), int(_away_report.credited_ticks), keep_running_day())
 	_away_running = false
 	if not bool(_away_report.rolled_back):
-		_record_progress(annex_done)
+		_away_report.charter_star = _record_progress(annex_done)
+		_away_report.fabricator_unlocked_away = VaultGame.FABRICATOR_UNLOCK_RANK in _away_report.contracts
 	_refresh_milestone_status()
 	_save_day_checkpoint()
 	save_game(false)
