@@ -7503,12 +7503,12 @@ func _refresh_wing_orders() -> void:
 	if wing_orders_box == null:
 		return
 	wing_orders_box.visible = game.breach_system.is_sealed() and not game.ended
+	# A hidden rail can still hold the previous wing's income and tooltip.
+	_refresh_wing_orders_header()
 	if not wing_orders_box.visible:
 		return
-	var done := 0
 	for order_id: String in VaultGame.WING_ORDER_IDS:
 		var claimed := order_id in game.wing_orders_claimed
-		done += 1 if claimed else 0
 		var goal: String = WING_ORDER_TEXT[order_id][0]
 		var reward: String = WING_ORDER_TEXT[order_id][1]
 		var reward_full: String = WING_ORDER_TEXT[order_id][2]
@@ -7524,8 +7524,34 @@ func _refresh_wing_orders() -> void:
 			if claimed
 			else "Wing order: %s to unlock %s." % [goal, reward_full]
 		)
-	wing_orders_header.text = "WING ORDERS · %d/%d" % [done, VaultGame.WING_ORDER_IDS.size()]
 	_refresh_reclaim_button()
+
+
+func _refresh_wing_orders_header() -> void:
+	var title := "WING ORDERS · %d/%d" % [game.wing_orders_claimed.size(), VaultGame.WING_ORDER_IDS.size()]
+	var placed := 0
+	var running := 0
+	var rate := 0.0
+	if game.keep_running and wing_orders_box.visible:
+		for building: VaultBuilding in game.buildings:
+			if building.kind != VaultBuilding.Kind.RECLAIMER:
+				continue
+			placed += 1
+			if building.complete and building.powered:
+				running += 1
+				rate += 60.0 / building.get_reclaim_seconds()
+	if placed == 0:
+		wing_orders_header.text = title
+		wing_orders_header.tooltip_text = ""
+		wing_orders_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return
+	var formatted_rate := str(roundi(rate)) if is_equal_approx(rate, roundf(rate)) else "%.1f" % rate
+	wing_orders_header.text = title + " · Reclaimers +%s/min" % formatted_rate
+	wing_orders_header.tooltip_text = (
+		"Reclaimers earn %s salvage per simulation minute before spending.\n"
+		+ "%d of %d placed Reclaimers are running. Only finished, powered Reclaimers earn salvage."
+	) % [formatted_rate, running, placed]
+	wing_orders_header.mouse_filter = Control.MOUSE_FILTER_PASS
 
 
 func reclaim_button_text() -> String:

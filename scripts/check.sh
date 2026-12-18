@@ -60,6 +60,7 @@ run_godot_check reclaimer-power --script res://tests/test_reclaimer_power.gd
 run_godot_check reclaimer-save --script res://tests/test_reclaimer_save.gd
 run_godot_check reclaimer-away --script res://tests/test_reclaimer_away.gd
 run_godot_check reclaimer-ui --script res://tests/test_reclaimer_ui.gd
+run_godot_check reclaimer-income --script res://tests/test_reclaimer_income.gd
 run_godot_check reclaimer-followup --script res://tests/test_reclaimer_followup.gd
 run_godot_check annex --script res://tests/test_annex.gd
 run_godot_check annex-payoff --script res://tests/test_annex_payoff.gd
