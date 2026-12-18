@@ -1721,9 +1721,9 @@ func save_game(show_message := true, path := "") -> bool:
 		if show_message:
 			if written == WriteOutcome.OK and _autosave_failure == PRIMARY_WARNING:
 				_autosave_failure = ""
-			if ended and outcome == "win":
-				outcome_save_refused = save_refused_newer
-				outcome_save_failed = written == WriteOutcome.FAILED
+			if ended and outcome == "win" and written == WriteOutcome.OK:
+				outcome_save_refused = false
+				outcome_save_failed = false
 				player_orders.refresh_win_text(get_alive_count())
 	elif target == checkpoint_path:
 		_checkpoint_write = written

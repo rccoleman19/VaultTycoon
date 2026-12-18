@@ -8,6 +8,12 @@ const PRIMARY := "Progress not saved. Retry with MENU → SAVE."
 const CHECKPOINT := "Wing saved. Day checkpoint failed."
 const RECOVERED := "Autosave working again."
 const NEWER := "This save is from a newer Vault Tycoon. It was left untouched."
+const WRITE_CODES := {"ok": VaultGame.WriteOutcome.OK, "fail": VaultGame.WriteOutcome.FAILED, "newer": VaultGame.WriteOutcome.REFUSED_NEWER}
+const MANUAL_STATUS := {
+	"ok": "Wing saved locally.",
+	"fail": "Could not finish writing the local save.",
+	"newer": NEWER,
+}
 const DONE := "CONTRACT 1 DONE · rank 1 SCRAP POST · payday +10 mood · +1 Reclaimer slot"
 const MILESTONE := "MILESTONE · HOME COMFORTS · +10 salvage"
 const BASE_KEYS := ["map", "buildings", "residents", "food", "oxygen", "day", "breach", "wing_orders",
@@ -61,6 +67,7 @@ func _spawn_game() -> VaultGame:
 func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	_run_case("win, retry, reload and reset", _win_feedback)
+	_run_case("unsuccessful win save isolation and reset", _dirty_win_reset)
 	_run_case("day-start results and slot isolation", _day_feedback)
 	_run_case("breach response, seal and stale warning", _breach_priority)
 	_run_case("Keep Running confirmation and save transitions", _transitions)
@@ -69,6 +76,7 @@ func _run() -> void:
 	_run_case("refusal discards pending warning but preserves recovery", _pending_refusal)
 	_run_case("renewed primary failure after checkpoint refusal", _renewed_primary_failure)
 	_run_case("milestone and contract ownership", _status_priority)
+	_run_case("Cook restores milestone before pending save warning", _cook_milestone)
 	_run_case("resident death and terminal loss supersede warnings", _death_feedback)
 	_run_case("rolled-back death preserves pending feedback", _rollback_feedback)
 	for scenario: String in ["sync", "sliced", "danger", "rollback", "overtime", "zero"]:
@@ -113,59 +121,104 @@ func _reset_state(game: VaultGame) -> void:
 	_assert_equal([game._autosave_failure, game._pending_save_warning], ["", ""], "warning state cleared")
 
 
+func _win_retry(game: VaultGame, result: String, sentence: String) -> void:
+	var slots := game.save_load as SlotDouble
+	# Let any previous status count down so each retry must restart the timer.
+	game._process(0.25)
+	slots.primary = result
+	slots.writes.clear()
+	_assert_equal(game.save_game(), result == "ok", "manual win retry: " + result)
+	_assert_equal(slots.writes, [game.save_path], "one primary write per retry")
+	_assert_equal(game._primary_write, WRITE_CODES[result], "primary outcome for retry: " + result)
+	_assert_equal(game.save_refused_newer, result == "newer", "refusal flag for retry: " + result)
+	_win_panel(game, sentence)
+	_status(game, MANUAL_STATUS[result], 4.0)
+
+
+func _finish_win(result: String, wins: Array) -> VaultGame:
+	var game := _spawn_game()
+	game.new_game(false, 4242)
+	game.begin_shift()
+	game.day_cycle.deserialize({"elapsed_seconds": 100.0, "current_day": 3, "completed": false})
+	game.breach_system.advance(0.0, 100.0)
+	game.breach_system.patch_delivered = BreachSystem.PATCH_COST
+	game.breach_system.apply_patch_work(100.0)
+	game.job_system.rebuild_from_state()
+	game.day_cycle.deserialize({"elapsed_seconds": 279.5, "current_day": 7, "completed": false})
+	game.oxygen_system.oxygen = 100.0
+	var slots := game.save_load as SlotDouble
+	slots.primary = result
+	slots.writes.clear()
+	game.game_won.connect(func(alive: int) -> void: wins.append(alive))
+	game.step_simulation(1.0)
+	return game
+
+
+func _dirty_win_reset() -> void:
+	for result: String in ["fail", "newer"]:
+		var sentence := UNSAVED if result == "fail" else REFUSED
+		for reload_win: bool in [false, true]:
+			var game := _finish_win(result, [])
+			_win_panel(game, sentence)
+			if reload_win:
+				var slots := game.save_load as SlotDouble
+				slots.primary = "ok"
+				slots.writes.clear()
+				_assert_true(game.save_game(false), "silent primary saves a loadable win")
+				_assert_equal(slots.writes, [game.save_path], "silent primary only")
+				_win_panel(game, sentence)
+				_assert_true(game.save_game(true, game.checkpoint_path), "manual checkpoint succeeds")
+				_assert_equal(slots.writes, [game.save_path, game.checkpoint_path], "checkpoint adds one write")
+				_win_panel(game, sentence)
+				_assert_true(game.load_game(), "reload win from " + sentence)
+				_reset_state(game)
+				_win_panel(game, SAVED)
+			else:
+				game.new_game()
+				_reset_state(game)
+			_dispose(game)
+
+
+func _check_win_invariants(game: VaultGame, wins: Array, snapshot: Dictionary) -> void:
+	_assert_equal(wins, [4], "no second win signal")
+	_assert_equal(game.finish_record, {"sentinel": true}, "no second finish recording")
+	_assert_variants_equal(snapshot, game.create_snapshot(), "retries cannot change saved state")
+
+
 func _win_feedback() -> void:
 	_assert_equal(SaveLoad.SAVE_VERSION, 4, "format stays at v4")
 	for result: String in ["ok", "newer", "fail"]:
-		var game := _spawn_game()
-		game.new_game(false, 4242)
-		game.begin_shift()
-		game.day_cycle.deserialize({"elapsed_seconds": 100.0, "current_day": 3, "completed": false})
-		game.breach_system.advance(0.0, 100.0)
-		game.breach_system.patch_delivered = BreachSystem.PATCH_COST
-		game.breach_system.apply_patch_work(100.0)
-		game.job_system.rebuild_from_state()
-		game.day_cycle.deserialize({"elapsed_seconds": 279.5, "current_day": 7, "completed": false})
-		game.oxygen_system.oxygen = 100.0
-		var slots := game.save_load as SlotDouble
-		slots.primary = result
-		slots.writes.clear()
 		var wins := []
-		game.game_won.connect(func(alive: int) -> void: wins.append(alive))
-		game.step_simulation(1.0)
-		_win_panel(game, {"ok": SAVED, "newer": REFUSED, "fail": UNSAVED}[result])
+		var game := _finish_win(result, wins)
+		var slots := game.save_load as SlotDouble
+		var sentence: String = {"ok": SAVED, "newer": REFUSED, "fail": UNSAVED}[result]
+		_win_panel(game, sentence)
 		_assert_equal(slots.writes, [game.save_path], "exactly one win save")
 		_shape(game, ["map_layout", "crew_traits"])
+		var snapshot := game.create_snapshot()
+		# _record_finish resets finish_record even when records are disabled.
+		game.finish_record = {"sentinel": true}
+		_win_retry(game, "fail", sentence)
+		_win_retry(game, "newer", sentence)
 		if result == "fail":
-			var snapshot := game.create_snapshot()
-			# _record_finish resets finish_record even when records are disabled.
-			game.finish_record = {"sentinel": true}
-			_assert_false(game.save_game(), "ordinary retry failure")
-			_win_panel(game, UNSAVED)
-			_status(game, "Could not finish writing the local save.", 4.0)
-			slots.primary = "newer"
-			_assert_false(game.save_game(), "newer retry refusal")
-			_win_panel(game, REFUSED)
-			_status(game, NEWER, 4.0)
 			slots.primary = "ok"
 			_assert_true(game.save_game(true, slots.owned[2]), "custom save succeeds")
-			_win_panel(game, REFUSED)
-			slots.primary = "fail"
-			_assert_false(game.save_game(), "ordinary failure replaces refusal")
 			_win_panel(game, UNSAVED)
-			slots.primary = "ok"
-			_assert_true(game.save_game(), "manual retry succeeds")
-			_win_panel(game, SAVED)
 			_status(game, "Wing saved locally.", 4.0)
-			_assert_equal(wins, [4], "no second win signal")
-			_assert_equal(game.finish_record, {"sentinel": true}, "no second finish recording")
-			_assert_variants_equal(snapshot, game.create_snapshot(), "retries cannot change saved state")
-			slots.primary = "fail"
-			_assert_false(game.save_game(), "a failed later retry is honest")
-			_win_panel(game, UNSAVED)
+			_win_retry(game, "fail", UNSAVED)
+		if result != "ok":
+			_win_retry(game, "ok", SAVED)
+		_check_win_invariants(game, wins, snapshot)
+		if result == "fail":
+			_win_retry(game, "fail", SAVED)
+			_check_win_invariants(game, wins, snapshot)
 			_assert_true(game.load_game(), "load the last successful win")
 			_reset_state(game)
 			_win_panel(game, SAVED)
-			_assert_false(game.save_game(), "fail again before new wing")
+			snapshot = game.create_snapshot()
+			game.finish_record = {"sentinel": true}
+			_win_retry(game, "fail", SAVED)
+			_check_win_invariants(game, wins, snapshot)
 		game.new_game()
 		_reset_state(game)
 		_dispose(game)
@@ -174,7 +227,6 @@ func _win_feedback() -> void:
 func _day_feedback() -> void:
 	var game := _pre_win()
 	var slots := game.save_load as SlotDouble
-	var codes := {"ok": VaultGame.WriteOutcome.OK, "fail": VaultGame.WriteOutcome.FAILED, "newer": VaultGame.WriteOutcome.REFUSED_NEWER}
 	for row: Array in [["fail", "ok", PRIMARY], ["ok", "fail", CHECKPOINT], ["fail", "fail", PRIMARY],
 			["ok", "ok", "Cycle checkpoint saved locally."], ["newer", "ok", NEWER], ["ok", "newer", NEWER],
 			["fail", "newer", PRIMARY], ["newer", "fail", NEWER], ["newer", "newer", NEWER]]:
@@ -185,19 +237,19 @@ func _day_feedback() -> void:
 		game._on_day_started(2)
 		_status(game, row[2])
 		_assert_equal(slots.writes, [game.checkpoint_path, game.save_path], "only the original two writes")
-		_assert_equal([game._primary_write, game._checkpoint_write], [codes[row[0]], codes[row[1]]], "separate outcomes")
+		_assert_equal([game._primary_write, game._checkpoint_write], [WRITE_CODES[row[0]], WRITE_CODES[row[1]]], "separate outcomes")
 		_assert_equal(game.save_refused_newer, row[0] == "newer", "shared flag belongs to last write")
 	_assert_false(game.save_game(false, "user://unowned.json"), "unowned path refused")
 	slots.checkpoint = "fail"
 	_assert_false(game.save_game(false, game.checkpoint_path), "explicit checkpoint fails")
-	_assert_equal([game._primary_write, game._checkpoint_write], [codes.newer, codes.fail], "only checkpoint changed")
+	_assert_equal([game._primary_write, game._checkpoint_write], [WRITE_CODES.newer, WRITE_CODES.fail], "only checkpoint changed")
 	slots.checkpoint = "newer"
 	_assert_false(game.save_game(false, game.checkpoint_path), "explicit checkpoint refused")
 	_assert_true(game.save_refused_newer, "checkpoint updates shared flag")
-	_assert_equal(game._checkpoint_write, codes.newer, "checkpoint changed from failure to refusal")
+	_assert_equal(game._checkpoint_write, WRITE_CODES.newer, "checkpoint changed from failure to refusal")
 	_assert_true(game.save_game(false, slots.owned[2]), "unrelated private save succeeds")
 	_assert_false(game.save_refused_newer, "custom write still updates shared flag")
-	_assert_equal([game._primary_write, game._checkpoint_write], [codes.newer, codes.newer], "custom write leaves both slots alone")
+	_assert_equal([game._primary_write, game._checkpoint_write], [WRITE_CODES.newer, WRITE_CODES.newer], "custom write leaves both slots alone")
 	_dispose(game)
 
 
@@ -295,7 +347,6 @@ func _transitions() -> void:
 
 
 func _manual_feedback() -> void:
-	var messages := {"ok": "Wing saved locally.", "fail": "Could not finish writing the local save.", "newer": NEWER}
 	for pending: String in [PRIMARY, CHECKPOINT, RECOVERED]:
 		for result: String in ["ok", "fail", "newer"]:
 			var game := _running()
@@ -312,11 +363,11 @@ func _manual_feedback() -> void:
 			slots.primary = result
 			_assert_equal(game.save_game(), result == "ok", "manual SAVE result")
 			_assert_equal(game._pending_save_warning, "", "manual %s supersedes %s" % [result, pending])
-			_status(game, messages[result], 4.0)
+			_status(game, MANUAL_STATUS[result], 4.0)
 			game._process(0.25)
-			_status(game, messages[result], 3.75)
+			_status(game, MANUAL_STATUS[result], 3.75)
 			game._process(3.5)
-			_status(game, messages[result], 0.25)
+			_status(game, MANUAL_STATUS[result], 0.25)
 			game._process(0.25)
 			_assert_equal(game.status_message_left, 0.0, "no delayed warning on expiry")
 			_dispose(game)
@@ -397,6 +448,39 @@ func _status_priority() -> void:
 		_dispose(game)
 
 
+func _cook_milestone() -> void:
+	var game := _annex_open()
+	var slots := game.save_load as SlotDouble
+	# Remove the Annex tray before the rollover so the Cook has a real gap to fill.
+	for building: VaultBuilding in game.buildings:
+		if building.kind == VaultBuilding.Kind.GROW_TRAY:
+			_assert_true(game.deconstruct_building(building.building_id), "remove the Annex Grow Tray")
+			break
+	_stock(game, 60, 0)
+	game.residents[0].needs.food = 0.0
+	slots.primary = "fail"
+	_roll(game)
+	game._process(1.5)
+	_status(game, MILESTONE, 4.5)
+	_assert_equal(game._pending_save_warning, PRIMARY, "warning pending before Cook placement")
+
+	var before := game.buildings.size()
+	game._advance_cook_auto_food(1.0)
+	var tray := game.buildings[-1]
+	_assert_true(game.buildings.size() > before and tray.kind == VaultBuilding.Kind.GROW_TRAY
+		and not tray.complete and tray.building_id in game.cook_auto_building_ids, "Cook queued a replacement Grow Tray")
+	_status(game, MILESTONE, 4.5)
+	_assert_equal(game._pending_save_warning, PRIMARY, "placement kept the pending warning")
+	# Exercise the normal warning flush while the restored milestone still owns the status.
+	game._process(4.25)
+	_status(game, MILESTONE, 0.25)
+	_assert_equal(game._pending_save_warning, PRIMARY, "warning waits for milestone expiry")
+	game._process(0.25)
+	_status(game, PRIMARY)
+	_assert_equal(game._pending_save_warning, "", "warning consumed on display")
+	_dispose(game)
+
+
 func _death_feedback() -> void:
 	for terminal: bool in [false, true]:
 		var game := _running() if terminal else _annex_open()
@@ -433,6 +517,120 @@ func _rollback_feedback() -> void:
 	game.player_orders._close_away_card(false)
 	_status(game, PRIMARY)
 	_dispose(game)
+
+
+# Captured at 46c4904a with the fixed away clock. Sync and sliced produced identical reports and rows.
+const BASE_AWAY_SYNC := {
+	"report": {
+		"away_seconds": 0, "credited_ticks": 51, "ran_ticks": 51, "capped": false,
+		"day_from": 8, "day_to": 8, "meals_delta": -1, "salvage_delta": -1,
+		"claims": [],
+		"claimed_salvage": 0, "feasts": 0, "reclaimed_salvage": 0,
+		"expansion_stage": 0, "expansion_meals": 1, "annex_salvage": 1, "deep_wing_salvage": 0,
+		"annex_opened": false, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0,
+		"auto_fitted": 0, "recruits": [], "contracts": [], "charter_star": false, "fabricator_unlocked_away": false,
+		"lowest_mood": 94, "lowest_name": "Ari", "all_steady": true,
+		"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": false,
+		"overtime_seconds": 0, "overtime_salvage": 0,
+	},
+	"rows": [
+		"WELCOME BACK", "You were away 0m",
+		[true, "The crew held the vault steady."],
+		[true, "To Annex · 1 meal · 1 salvage"],
+		[false, ""], [false, ""], [false, ""], [false, ""], [false, ""],
+		[false, ""], [false, ""], [false, ""],
+	],
+}
+const BASE_AWAY := {
+	"sync": BASE_AWAY_SYNC,
+	"sliced": BASE_AWAY_SYNC,
+	"danger": {
+		"report": {
+			"away_seconds": 0, "credited_ticks": 51, "ran_ticks": 0, "capped": false,
+			"day_from": 8, "day_to": 8, "meals_delta": 0, "salvage_delta": 0,
+			"claims": [],
+			"claimed_salvage": 0, "feasts": 0, "reclaimed_salvage": 0,
+			"expansion_stage": -1, "expansion_meals": 0, "annex_salvage": 0, "deep_wing_salvage": 0,
+			"annex_opened": false, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0,
+			"auto_fitted": 0, "recruits": [], "contracts": [], "charter_star": false, "fabricator_unlocked_away": false,
+			"lowest_mood": 100, "lowest_name": "Ari", "all_steady": true,
+			"stop": "food", "stop_name": "Ari", "stop_value": 1, "rolled_back": false,
+			"overtime_seconds": 0, "overtime_salvage": 0,
+		},
+		"rows": [
+			"WELCOME BACK", "You were away 0m",
+			[true, "Ari ran low on food (1) on Day 8."],
+			[true, "Your crew needs you. Check Next."],
+			[false, ""], [false, ""], [false, ""], [false, ""], [false, ""],
+			[false, ""], [false, ""], [false, ""],
+		],
+	},
+	"rollback": {
+		"report": {
+			"away_seconds": 0, "credited_ticks": 51, "ran_ticks": 1, "capped": false,
+			"day_from": 8, "day_to": 8, "meals_delta": 0, "salvage_delta": 0,
+			"claims": [],
+			"claimed_salvage": 0, "feasts": 0, "reclaimed_salvage": 0,
+			"expansion_stage": -1, "expansion_meals": 0, "annex_salvage": 0, "deep_wing_salvage": 0,
+			"annex_opened": false, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0,
+			"auto_fitted": 0, "recruits": [], "contracts": [], "charter_star": false, "fabricator_unlocked_away": false,
+			"lowest_mood": 100, "lowest_name": "Ari", "all_steady": true,
+			"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": true,
+			"overtime_seconds": 0, "overtime_salvage": 0,
+		},
+		"rows": [
+			"WELCOME BACK", "You were away 0m",
+			[true, "The crew held the vault steady. Nothing changed."],
+			[false, ""], [false, ""], [false, ""], [false, ""], [false, ""],
+			[false, ""], [false, ""], [false, ""], [false, ""],
+		],
+	},
+	"overtime": {
+		"report": {
+			"away_seconds": 28800, "credited_ticks": 4800, "ran_ticks": 4800, "capped": true,
+			"day_from": 8, "day_to": 20, "meals_delta": -23, "salvage_delta": 274,
+			"claims": [
+				{"id": "comforts", "reward": 10, "title": "HOME COMFORTS"},
+				{"id": "fed", "reward": 10, "title": "WELL FED"},
+				{"id": "steady", "reward": 15, "title": "STEADY CREW"},
+				{"id": "day20", "reward": 20, "title": "DAY 20"},
+			],
+			"claimed_salvage": 55, "feasts": 12, "reclaimed_salvage": 60,
+			"expansion_stage": -1, "expansion_meals": 0, "annex_salvage": 0, "deep_wing_salvage": 0,
+			"annex_opened": false, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0,
+			"auto_fitted": 0, "recruits": [], "contracts": [], "charter_star": false, "fabricator_unlocked_away": false,
+			"lowest_mood": 74, "lowest_name": "Dax", "all_steady": true,
+			"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": false,
+			"overtime_seconds": 18000, "overtime_salvage": 150,
+		},
+		"rows": [
+			"WELCOME BACK", "You were away 8h 0m",
+			[true, "Vault ran 12 days · Day 8 → Day 20"],
+			[true, "+274 salvage"],
+			[true, "-23 meals"],
+			[true, "Reclaimers earned +60 salvage"],
+			[true, "MILESTONES  HOME COMFORTS +10 · WELL FED +10 · +2 more"],
+			[true, "The crew are doing well"],
+			[true, "Overtime 5h 0m · Reclaimers +150 salvage"],
+			[false, ""], [false, ""], [false, ""],
+		],
+	},
+	"zero": {
+		"report": {
+			"away_seconds": 0, "credited_ticks": 0, "ran_ticks": 0, "capped": false,
+			"day_from": 0, "day_to": 0, "meals_delta": 0, "salvage_delta": 0,
+			"claims": [],
+			"claimed_salvage": 0, "feasts": 0, "reclaimed_salvage": 0,
+			"expansion_stage": -1, "expansion_meals": 0, "annex_salvage": 0, "deep_wing_salvage": 0,
+			"annex_opened": false, "fabricated_parts": 0, "contract_salvage": 0, "fabricator_salvage": 0,
+			"auto_fitted": 0, "recruits": [], "contracts": [], "charter_star": false, "fabricator_unlocked_away": false,
+			"lowest_mood": 0, "lowest_name": "", "all_steady": false,
+			"stop": "", "stop_name": "", "stop_value": 0, "rolled_back": false,
+			"overtime_seconds": 0, "overtime_salvage": 0,
+		},
+		"rows": [],
+	},
+}
 
 
 func _away_vault(scenario: String) -> VaultGame:
@@ -491,9 +689,10 @@ func _away_run(scenario: String, fail: bool) -> Dictionary:
 		_assert_false(game.player_orders.is_away_card_open(), "zero credit never opens a card")
 		_assert_equal(slots.writes, [], "zero writes")
 		_status(game, status, 5.0)
-		_assert_variants_equal(before, game.create_snapshot(), "no simulation or reward")
+		var after := game.create_snapshot()
+		_assert_variants_equal(before, after, "no simulation or reward")
 		_dispose(game)
-		return report
+		return {"report": report, "rows": [], "snapshot": after}
 	if scenario in ["sliced", "overtime"]:
 		game.away_ticks_per_frame = 7 if scenario == "sliced" else 400
 		var overtime := scenario == "overtime"
@@ -533,6 +732,11 @@ func _away_run(scenario: String, fail: bool) -> Dictionary:
 func _away_feedback(scenario: String) -> void:
 	var control := _away_run(scenario, false)
 	var failure := _away_run(scenario, true)
+	var expected: Dictionary = BASE_AWAY[scenario]
+	_assert_equal(control.report, expected.report, "control report matches 46c4904a")
+	_assert_equal(control.rows, expected.rows, "control WELCOME BACK rows match 46c4904a")
+	_assert_equal(failure.report, expected.report, "failed save report matches 46c4904a")
+	_assert_equal(failure.rows, expected.rows, "failed save WELCOME BACK rows match 46c4904a")
 	_assert_variants_equal(control, failure, "same report, WELCOME BACK rows and settled simulation")
 
 
