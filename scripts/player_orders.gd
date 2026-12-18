@@ -178,6 +178,7 @@ var _replay_requested := false
 var _briefing_expanded := false
 var briefing_intro_label: Label
 var briefing_checklist_scroll: ScrollContainer
+var _showing_away_help := false
 var briefing_returning_title: Label
 var briefing_returning_note: Label
 var briefing_newshift_label: Label
@@ -187,6 +188,8 @@ var _hud_dimmed := false
 var briefing_toggle_button: Button
 var briefing_toggle_gap: Control
 const BRIEFING_FULL_SIZE := Vector2(560, 440)
+const HELP_TOOLTIP := "Pause behind the live first-shift checklist"
+const AWAY_HELP_TOOLTIP := "Pause and review offline progress, crew safety and overtime"
 const RETURNING_NOTE := "NEW SHIFT starts a fresh Day 1 wing instead."
 const NEW_SHIFT_SECTION_LABEL := "IF YOU START A NEW SHIFT"
 # The Day 1 HUD behind a returning card is faded so DAY 1 / MEALS 12 never contradicts the saved vault.
@@ -743,7 +746,7 @@ func _build_interface() -> void:
 			row.add_child(load_button)
 			help_button = Button.new()
 			help_button.text = "HELP"
-			help_button.tooltip_text = "Pause behind the live first-shift checklist"
+			help_button.tooltip_text = HELP_TOOLTIP
 			help_button.custom_minimum_size = Vector2(72, 36)
 			help_button.pressed.connect(open_help)
 			row.add_child(help_button)
@@ -4751,6 +4754,30 @@ func _refresh_breach() -> void:
 			breach_bar.modulate = Color("75d4b4")
 
 
+func _away_help_available() -> bool:
+	return (
+		_live_keep_running() and not game.tutorial_open and not _briefing_is_opening
+		and not is_continue_offered() and not _switch_blocked and not is_keep_running_switch()
+		and not _saving_to_switch
+	)
+
+
+func away_checklist_lines() -> Array[String]:
+	return [
+		"[color=#efc56b]WHILE YOU ARE AWAY[/color]",
+		"Your vault is saved when you close the game or leave it suspended.",
+		"Catch-up starts at 5 minutes away.",
+		"First hour: 1 vault day per 6 minutes away",
+		"Next 2 hours: 1 vault day per hour away",
+		"At most 12 vault days after 3 hours away",
+		"Catch-up stops and waits for you if anyone is low on food, mood or health, or O2 runs low.",
+		"If anyone dies while away, the catch-up is undone.",
+		"[color=#efc56b]OVERTIME[/color]",
+		"After a full, safe catch-up, Reclaimers can earn extra salvage for hours 3 to 12 away.",
+		"Overtime adds salvage only.",
+	]
+
+
 func _refresh_checklist() -> void:
 	if checklist == null:
 		return
@@ -4786,7 +4813,13 @@ func _refresh_checklist() -> void:
 			"Finish Day 7 with a sealed hatch and O2 >= 15%",
 		],
 	]
-	var lines: Array[String] = ["[color=#8faeb7]REQUIRED[/color]"]
+	var away_help := _away_help_available()
+	help_button.tooltip_text = AWAY_HELP_TOOLTIP if away_help else HELP_TOOLTIP
+	_showing_away_help = away_help and is_help_open() and briefing_panel.visible
+	var lines: Array[String] = []
+	if _showing_away_help:
+		lines.append_array(away_checklist_lines())
+	lines.append("[color=#8faeb7]REQUIRED[/color]")
 	for check in checks:
 		var marker := "[color=#75d4b4][DONE][/color]" if check[0] else "[color=#efc56b][    ][/color]"
 		lines.append("%s  %s" % [marker, check[1]])
@@ -5027,9 +5060,13 @@ func show_briefing(visible: bool, opening := false) -> void:
 		show_work_priorities(false)
 		show_prime_works(false)
 		_refresh_checklist()
+		if not was_visible and _showing_away_help:
+			briefing_checklist_scroll.scroll_vertical = 0
 		_configure_briefing_focus(opening)
 		_focus_first_briefing_control(opening)
 	elif was_visible:
+		if _showing_away_help:
+			_refresh_checklist()
 		get_viewport().gui_release_focus()
 
 
