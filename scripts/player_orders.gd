@@ -5,6 +5,7 @@ const DIG_SALVAGE_YIELD := 3
 const MAX_VISIBLE_ALERTS := 2
 const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
+const OUTCOME_SAVE_CHANGED := "The save changed or is unavailable. Choose again."
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 const VaultAway := preload("res://scripts/vault_away.gd")
 const AWAY_CARD_LINES := 10
@@ -157,6 +158,10 @@ var briefing_confirm_label: Label
 var briefing_confirm_cancel_button: Button
 var briefing_confirm_ok_button: Button
 var briefing_confirm_error: Label
+# The invoking button identifies both the pending outcome action and where Cancel returns.
+var _pending_outcome_button: Button
+var _outcome_snapshot: Dictionary = {}
+var _briefing_original_index := -1
 var menu_new_wing_button: Button
 var return_to_vault_button: Button
 var _saving_to_switch := false
@@ -1410,13 +1415,13 @@ func _build_outcome() -> void:
 	row.add_child(load_button)
 	var restart_button := Button.new()
 	restart_button.text = "NEW WING"
-	restart_button.pressed.connect(func() -> void: game.new_wing())
+	restart_button.pressed.connect(_request_outcome_wing.bind(restart_button))
 	row.add_child(restart_button)
 	outcome_replay_button = Button.new()
 	outcome_replay_button.name = "ReplayWingButton"
 	outcome_replay_button.text = "REPLAY WING"
 	outcome_replay_button.visible = false
-	outcome_replay_button.pressed.connect(replay_wing)
+	outcome_replay_button.pressed.connect(_request_outcome_wing.bind(outcome_replay_button))
 	row.add_child(outcome_replay_button)
 	var recap_row := HBoxContainer.new()
 	_outcome_recap_row = recap_row
@@ -1616,6 +1621,9 @@ func _paint_hud() -> void:
 			active_help = select_help
 	tool_status.text = "%s // %s" % [tool_label, active_help]
 	tool_status.tooltip_text = tool_status.text
+	if game.keep_running and game.outcome == "loss" and outcome_grade.text == OUTCOME_SAVE_CHANGED:
+		if game.status_message_left <= 0.0 or game.status_message != OUTCOME_SAVE_CHANGED:
+			_show_loss_grade(false)
 	var suggested := str(step.get("tool", ""))
 	_open_suggested_tab(suggested)
 	for key: String in command_buttons:
@@ -5340,7 +5348,86 @@ func new_shift_needs_confirm() -> bool:
 
 # The saved twin of game.can_keep_running(): won, ended, and not yet kept running.
 func continue_can_keep_running() -> bool:
-	return bool(_continue_snapshot.get("ended", false)) and str(_continue_snapshot.get("outcome", "")) == "win" and not _continue_snapshot.has(VaultGame.KEEP_RUNNING_KEY)
+	return _saved_win(_continue_snapshot)
+
+
+func _saved_win(snapshot: Dictionary) -> bool:
+	return bool(snapshot.get("ended", false)) and str(snapshot.get("outcome", "")) == "win" and not snapshot.has(VaultGame.KEEP_RUNNING_KEY)
+
+
+func _protected_outcome_save() -> Dictionary:
+	var snapshot := game.peek_save()
+	if _saved_win(snapshot) or (
+		snapshot.has(VaultGame.KEEP_RUNNING_KEY) and not snapshot.get("ended", false) and snapshot.get("outcome", "") == ""
+	):
+		return snapshot
+	return {}
+
+
+func _request_outcome_wing(button: Button) -> void:
+	if is_new_shift_confirm_open() or game.away_active() or is_away_card_open():
+		return
+	if outcome_grade.text == OUTCOME_SAVE_CHANGED:
+		_show_loss_grade(false)
+	if outcome_panel.visible and game.ended and (game.can_keep_running() or (game.keep_running and game.outcome == "loss")):
+		var snapshot := _protected_outcome_save()
+		if not snapshot.is_empty():
+			_pending_outcome_button = button
+			_briefing_original_index = briefing_overlay.get_index()
+			# Moving from below the outcome shifts it down one index. Keep the away card above both.
+			briefing_overlay.get_parent().move_child(briefing_overlay, outcome_panel.get_index())
+			briefing_overlay.visible = true
+			briefing_panel.visible = false
+			_show_outcome_confirm(snapshot)
+			return
+	_start_outcome_wing(button)
+
+
+func _start_outcome_wing(button: Button) -> void:
+	if button == outcome_replay_button:
+		replay_wing()
+	else:
+		game.new_wing()
+
+
+func _show_outcome_confirm(snapshot: Dictionary) -> void:
+	_outcome_snapshot = snapshot
+	var replay := _pending_outcome_button == outcome_replay_button
+	var wing := wing_id(game._snapshot_wing_seed(snapshot), game._snapshot_sublevel(snapshot))
+	var heading := "Replay this wing?" if replay else "Start a new wing?"
+	var summary := "WING %s · DAY %d · " % [wing, continue_day(snapshot)]
+	var warning: String
+	if snapshot.has(VaultGame.KEEP_RUNNING_KEY):
+		summary += "KEEP RUNNING"
+		warning = "After BEGIN, return with MENU → LOAD." if replay else "LOAD can bring this vault back."
+		warning += "\nSAVE or Day 2 replaces your save."
+	else:
+		summary += "SHIFT WON"
+		if replay:
+			warning = "You can still KEEP RUNNING.\nAfter BEGIN, use MENU → LOAD\nbefore SAVE or Day 2 replaces your save."
+		else:
+			warning = "This saved win can still KEEP RUNNING.\nLOAD brings it back until SAVE or Day 2."
+	briefing_confirm_label.text = "\n".join([heading, summary, warning])
+	_show_shift_confirm("REPLAY WING" if replay else "START NEW WING")
+
+
+func _confirm_outcome_wing() -> void:
+	var snapshot := _protected_outcome_save()
+	if snapshot.is_empty():
+		cancel_new_shift()
+		game.status_message = OUTCOME_SAVE_CHANGED
+		game.status_message_left = 5.0
+		# The loss backdrop dims the rail. Temporarily use the red cause line above it.
+		if game.keep_running and game.outcome == "loss":
+			outcome_grade.text = OUTCOME_SAVE_CHANGED
+			outcome_grade.visible = true
+		return
+	if snapshot != _outcome_snapshot:
+		_show_outcome_confirm(snapshot)
+		return
+	var button := _pending_outcome_button
+	_close_new_shift_confirm()
+	_start_outcome_wing(button)
 
 
 func _on_begin_pressed() -> void:
@@ -5382,6 +5469,12 @@ func _show_shift_confirm(action: String) -> void:
 
 
 func _close_new_shift_confirm() -> void:
+	if _pending_outcome_button != null:
+		briefing_overlay.visible = false
+		briefing_overlay.get_parent().move_child(briefing_overlay, _briefing_original_index)
+		_pending_outcome_button = null
+		_outcome_snapshot = {}
+		_briefing_original_index = -1
 	if _saving_to_switch:
 		_saving_to_switch = false
 		briefing_overlay.visible = false
@@ -5391,6 +5484,11 @@ func _close_new_shift_confirm() -> void:
 
 func cancel_new_shift() -> void:
 	if not is_new_shift_confirm_open():
+		return
+	if _pending_outcome_button != null:
+		var button := _pending_outcome_button
+		_close_new_shift_confirm()
+		button.grab_focus()
 		return
 	if _saving_to_switch:
 		_close_new_shift_confirm()
@@ -5405,6 +5503,9 @@ func cancel_new_shift() -> void:
 
 func _confirm_new_shift() -> void:
 	if not is_new_shift_confirm_open() or game.away_active() or is_away_card_open():
+		return
+	if _pending_outcome_button != null:
+		_confirm_outcome_wing()
 		return
 	if _saving_to_switch:
 		_save_and_choose()
@@ -6625,6 +6726,12 @@ func refresh_win_text(survivors: int) -> void:
 	outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. %s" % [survivors, "" if survivors == 1 else "s", sentence]
 
 
+func _show_loss_grade(resumable: bool) -> void:
+	outcome_grade.text = "" if resumable else format_loss_cause(loss_cause()).get_slice("\n", 0)
+	outcome_grade.add_theme_color_override("font_color", Color("ef6860"))
+	outcome_grade.visible = not outcome_grade.text.is_empty()
+
+
 func show_outcome(won: bool, survivors: int) -> void:
 	outcome_replay_button.visible = game.wing_seed != 0
 	show_briefing(false)
@@ -6662,9 +6769,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 	else:
 		# Keep the frozen-corpse cause summary, with the single recorded Next tip
 		# below instead of a second generic advice engine on this screen.
-		outcome_grade.text = "" if resumable else format_loss_cause(loss_cause()).get_slice("\n", 0)
-		outcome_grade.add_theme_color_override("font_color", Color("ef6860"))
-		outcome_grade.visible = not outcome_grade.text.is_empty()
+		_show_loss_grade(resumable)
 		outcome_title.text = "RESIDENT LOST" if resumable else "WING LOST"
 		outcome_title.add_theme_color_override("font_color", Color("ef6860"))
 		var recap := game.death_recap
