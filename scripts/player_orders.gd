@@ -8345,6 +8345,11 @@ const CONTRACT_TEXT := {
 	"rank": "RANK %d · %s · %d crew",
 	"running": "CONTRACT %d · %s left · RANK %d",
 	"sign": "SIGN CONTRACT %d · %d salvage · %d meals",
+	"sign_salvage": "CONTRACT %d · Salvage %d/%d",
+	"sign_meals": "CONTRACT %d · Meals %d/%d",
+	"sign_blueprint": "CONTRACT %d · Finish builds",
+	"sign_hungry": "CONTRACT %d · Crew hungry",
+	"cost": "Cost · %d salvage · %d meals",
 	"tooltip": "Pays now. Back in %s. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock.",
 	"salvage": "Needs %d salvage (keeps 64)",
 	"meals": "Needs %d meals",
@@ -8782,16 +8787,30 @@ func _refresh_contracts() -> void:
 		annex_bar.value = clampf(game.contract_elapsed / VaultGame.contract_duration(n), 0.0, 1.0)
 	else:
 		var price := game.contract_price(n)
+		var salvage_target := price + VaultGame.CONTRACT_SALVAGE_FLOOR
 		var reason := game.contract_signable()
-		contract_button.text = CONTRACT_TEXT.sign % [n, price, VaultGame.CONTRACT_MEALS]
+		match reason:
+			"salvage":
+				contract_button.text = CONTRACT_TEXT.sign_salvage % [n, game.food_system.salvage, salvage_target]
+			"meals":
+				contract_button.text = CONTRACT_TEXT.sign_meals % [n, game.food_system.meals, game.contract_meals_floor()]
+			"blueprint":
+				contract_button.text = CONTRACT_TEXT.sign_blueprint % n
+			"hungry":
+				contract_button.text = CONTRACT_TEXT.sign_hungry % n
+			_:
+				contract_button.text = CONTRACT_TEXT.sign % [n, price, VaultGame.CONTRACT_MEALS]
 		contract_button.disabled = reason != ""
 		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_duration(n))
 		var short := contract_short_text(reason)
-		contract_button.tooltip_text = tooltip if short.is_empty() else "%s\n%s" % [short, tooltip]
+		if not short.is_empty():
+			var cost: String = CONTRACT_TEXT.cost % [price, VaultGame.CONTRACT_MEALS]
+			tooltip = "%s\n%s\n%s" % [short, cost, tooltip]
+		contract_button.tooltip_text = tooltip
 		if reason == "meals":
 			annex_bar.value = clampf(float(game.food_system.meals) / float(game.contract_meals_floor()), 0.0, 1.0)
 		else:
-			annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(price + VaultGame.CONTRACT_SALVAGE_FLOOR), 0.0, 1.0)
+			annex_bar.value = 1.0 if reason == "" else clampf(float(game.food_system.salvage) / float(salvage_target), 0.0, 1.0)
 	contract_auto_box.set_pressed_no_signal(game.contract_auto)
 	contract_auto_box.disabled = game.away_active()
 	prime_works_button.text = prime_works_button_text()
