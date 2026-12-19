@@ -279,6 +279,7 @@ var _away_hid_architect := false
 var away_bar: ProgressBar
 var away_day_label: Label
 var away_lines: Array[Label] = []
+var away_annex_label: Label
 var away_button_row: HBoxContainer
 var away_resume_button: Button
 var away_stay_button: Button
@@ -6159,6 +6160,15 @@ func _build_away_card() -> void:
 		line.visible = false
 		content.add_child(line)
 		away_lines.append(line)
+	away_annex_label = Label.new()
+	away_annex_label.name = "AwayAnnexProgress"
+	away_annex_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_annex_label.add_theme_font_size_override("font_size", 14)
+	away_annex_label.add_theme_color_override("font_color", Color("8faeb7"))
+	away_annex_label.focus_mode = Control.FOCUS_NONE
+	away_annex_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	away_annex_label.visible = false
+	content.add_child(away_annex_label)
 	away_button_row = HBoxContainer.new()
 	away_button_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	away_button_row.add_theme_constant_override("separation", 12)
@@ -6216,6 +6226,7 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 		_away_start_day = day
 		_away_shown_day = -1
 		away_title.text = "CATCHING UP"
+		_set_away_annex_text("")
 		away_subtitle.visible = false
 		away_bar.visible = true
 		away_day_label.visible = true
@@ -6570,6 +6581,33 @@ func _away_contract_size(line: Label, report: Dictionary, size: int) -> int:
 	return size
 
 
+func _away_annex_text(report: Dictionary) -> String:
+	if game.ended or bool(report.get("rolled_back", false)) or bool(report.get("annex_opened", false)):
+		return ""
+	if not str(report.get("stop", "")).is_empty():
+		return ""
+	if int(report.get("expansion_stage", -1)) > 0 or not report.get("recruits", []).is_empty():
+		return ""
+	# A legacy paid Annex can still be waiting for Eko's fixtures.
+	if game.annex_waiting_for_room():
+		var short := game.annex_room_short()
+		if short > 0:
+			return "Annex ready · Free %s for %s" % [VaultGame.annex_room_cells_text(short), VaultGame.ANNEX_RESIDENT_NAME]
+	if game.annex_active():
+		return "Annex for %s · Meals %d/%d · Salvage %d/%d" % [
+			VaultGame.ANNEX_RESIDENT_NAME, game.annex_meals, VaultGame.ANNEX_MEALS,
+			game.annex_salvage, VaultGame.ANNEX_SALVAGE,
+		]
+	return ""
+
+
+func _set_away_annex_text(text: String) -> void:
+	away_annex_label.text = text
+	away_annex_label.visible = not text.is_empty()
+	var content := away_annex_label.get_parent() as VBoxContainer
+	content.add_theme_constant_override("separation", 3 if away_annex_label.visible else 6)
+
+
 func _on_away_finished(report: Dictionary) -> void:
 	if game == null or not game.keep_running:
 		return
@@ -6608,6 +6646,7 @@ func _on_away_finished(report: Dictionary) -> void:
 				font_size = _away_contract_size(line, report, font_size)
 			line.add_theme_font_size_override("font_size", font_size)
 			line.add_theme_color_override("font_color", style[1])
+	_set_away_annex_text(_away_annex_text(report))
 	away_button_row.visible = true
 	_show_away_card()
 	_configure_briefing_focus(false)
@@ -6616,6 +6655,7 @@ func _on_away_finished(report: Dictionary) -> void:
 
 func _close_away_card(resume: bool) -> void:
 	away_panel.visible = false
+	_set_away_annex_text("")
 	_away_backdrop.visible = false
 	if _away_hid_architect:
 		_away_hid_architect = false
