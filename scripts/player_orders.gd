@@ -281,6 +281,7 @@ var away_day_label: Label
 var away_lines: Array[Label] = []
 var away_annex_label: Label
 var away_deep_label: Label
+var away_contract_label: Label
 var away_button_row: HBoxContainer
 var away_resume_button: Button
 var away_stay_button: Button
@@ -6179,6 +6180,16 @@ func _build_away_card() -> void:
 	away_deep_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	away_deep_label.visible = false
 	content.add_child(away_deep_label)
+	away_contract_label = Label.new()
+	away_contract_label.name = "AwayContractProgress"
+	away_contract_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_contract_label.add_theme_font_size_override("font_size", 14)
+	away_contract_label.add_theme_color_override("font_color", Color("8faeb7"))
+	away_contract_label.focus_mode = Control.FOCUS_NONE
+	away_contract_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	away_contract_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	away_contract_label.visible = false
+	content.add_child(away_contract_label)
 	_update_away_spacing()
 	away_button_row = HBoxContainer.new()
 	away_button_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -6239,6 +6250,7 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 		away_title.text = "CATCHING UP"
 		_set_away_annex_text("")
 		_set_away_deep_text("")
+		_set_away_contract_text("")
 		away_subtitle.visible = false
 		away_bar.visible = true
 		away_day_label.visible = true
@@ -6621,7 +6633,7 @@ func _set_away_annex_text(text: String) -> void:
 
 func _update_away_spacing() -> void:
 	var content := away_annex_label.get_parent() as VBoxContainer
-	content.add_theme_constant_override("separation", 3 if (away_annex_label.visible or away_deep_label.visible) else 6)
+	content.add_theme_constant_override("separation", 3 if (away_annex_label.visible or away_deep_label.visible or away_contract_label.visible) else 6)
 
 
 func _away_deep_text(report: Dictionary) -> String:
@@ -6655,6 +6667,40 @@ func _away_deep_text(report: Dictionary) -> String:
 func _set_away_deep_text(text: String) -> void:
 	away_deep_label.text = text
 	away_deep_label.visible = not text.is_empty()
+	_update_away_spacing()
+
+
+func _away_contract_text(report: Dictionary) -> String:
+	if not game.keep_running or game.ended:
+		return ""
+	if bool(report.get("rolled_back", false)) or not str(report.get("stop", "")).is_empty():
+		return ""
+	if bool(report.get("annex_opened", false)) or not report.get("recruits", []).is_empty():
+		return ""
+	if not game.contracts_unlocked() or away_annex_label.visible or away_deep_label.visible:
+		return ""
+	var n := game.contract_number()
+	if game.contract_active:
+		return "Contract %d · %s left · rank %d" % [n, contract_clock(game.contract_seconds_left()), game.contracts_done]
+	match game.contract_signable():
+		"":
+			if game.contract_auto:
+				return "Contract %d ready · AUTO-SIGN on · %d salvage · %d meals" % [n, game.contract_price(n), VaultGame.CONTRACT_MEALS]
+			return "Contract %d ready to sign · %d salvage · %d meals" % [n, game.contract_price(n), VaultGame.CONTRACT_MEALS]
+		"salvage":
+			return "Contract %d · Salvage %d/%d" % [n, game.food_system.salvage, game.contract_price(n) + VaultGame.CONTRACT_SALVAGE_FLOOR]
+		"meals":
+			return "Contract %d · Meals %d/%d" % [n, game.food_system.meals, game.contract_meals_floor()]
+		"blueprint":
+			return "Contract %d · Finish builds to sign" % n
+		"hungry":
+			return "Contract %d · Waiting for crew to eat" % n
+	return ""
+
+
+func _set_away_contract_text(text: String) -> void:
+	away_contract_label.text = text
+	away_contract_label.visible = not text.is_empty()
 	_update_away_spacing()
 
 
@@ -6698,6 +6744,11 @@ func _on_away_finished(report: Dictionary) -> void:
 			line.add_theme_color_override("font_color", style[1])
 	_set_away_annex_text(_away_annex_text(report))
 	_set_away_deep_text(_away_deep_text(report))
+	_set_away_contract_text(_away_contract_text(report))
+	# A running contract can advance without producing a summary receipt.
+	if away_contract_label.visible and game.contract_active and int(report.get("ran_ticks", 0)) > 0 \
+			and away_lines[0].text == AWAY_STEADY_TEXT:
+		away_lines[0].text = AWAY_STEADY_EARNED_TEXT
 	away_button_row.visible = true
 	_show_away_card()
 	_configure_briefing_focus(false)
@@ -6708,6 +6759,7 @@ func _close_away_card(resume: bool) -> void:
 	away_panel.visible = false
 	_set_away_annex_text("")
 	_set_away_deep_text("")
+	_set_away_contract_text("")
 	_away_backdrop.visible = false
 	if _away_hid_architect:
 		_away_hid_architect = false

@@ -90,7 +90,7 @@ func _test_label() -> void:
 		_assert_false(label in orders.away_lines, "progress is separate from the summary")
 		_assert_equal(label.get_parent(), orders.away_button_row.get_parent(), "same content VBox")
 		_assert_equal(label.get_index(), orders.away_lines[-1].get_index() + 1, "after last row")
-		_assert_true(label.get_index() + 1 == orders.away_deep_label.get_index() and orders.away_deep_label.get_index() + 1 == orders.away_button_row.get_index(), "before buttons")
+		_assert_true(label.get_index() + 1 == orders.away_deep_label.get_index() and orders.away_deep_label.get_index() + 1 == orders.away_contract_label.get_index() and orders.away_contract_label.get_index() + 1 == orders.away_button_row.get_index(), "before buttons")
 		_assert_equal(label.horizontal_alignment, HORIZONTAL_ALIGNMENT_CENTER, "centred")
 		_assert_equal(label.get_theme_font_size("font_size"), 14, "font size")
 		_assert_equal(label.get_theme_color("font_color"), Color("8faeb7"), "muted text")
