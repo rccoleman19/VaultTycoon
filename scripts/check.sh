@@ -83,6 +83,7 @@ run_godot_check contracts-save --script res://tests/test_contracts_save.gd
 run_godot_check contracts-away --script res://tests/test_contracts_away.gd
 run_godot_check contracts-ui --script res://tests/test_contracts_ui.gd
 run_godot_check running-contract-payoff --script res://tests/test_running_contract_payoff.gd
+run_godot_check idle-contract-payoff --script res://tests/test_idle_contract_payoff.gd
 run_godot_check contract-funding --script res://tests/test_contract_funding.gd
 run_godot_check prime-works --script res://tests/test_prime_works.gd
 run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_reclaimer.gd

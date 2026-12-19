@@ -1,8 +1,9 @@
 extends "res://tests/prime_works_base.gd"
 
 # Pin the actual card copy independently of the price, duration and gate helpers.
-const PAYOFF_4 := "Pays now. Back in 4:00. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock."
-const PAYOFF_5 := "Pays now. Back in 5:00. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock."
+const PAYOFF_4 := "Reward on completion. Back in 4:00.\nEarn rank 1 · +10 mood · +1 Reclaimer slot\nKeeps 64 salvage in stock."
+const PAYOFF_5 := "Reward on completion. Back in 5:00.\nEarn rank 8 · +10 mood · +1 Prime mark\nKeeps 64 salvage in stock."
+const PAYOFF_2 := "Reward on completion. Back in 5:00.\nEarn rank 2 · +10 mood · +1 Reclaimer slot\nKeeps 64 salvage in stock."
 const COST_1 := "Cost · 200 salvage · 20 meals\n" + PAYOFF_4
 const SHORT_1 := "Needs 264 salvage (keeps 64)\n" + COST_1
 const SIGN_1 := "SIGN CONTRACT 1 · 200 salvage · 20 meals"
@@ -120,7 +121,7 @@ func _test_lifecycle(automatic: bool) -> void:
 	game._advance_contracts(120.0)
 	_assert_false(game.contract_active, "finished, next contract blocked")
 	_assert_equal(game.contracts_done, 1, "rank advanced once")
-	var short := "Needs 324 salvage (keeps 64)\nCost · 260 salvage · 20 meals\n" + PAYOFF_5
+	var short := "Needs 324 salvage (keeps 64)\nCost · 260 salvage · 20 meals\n" + PAYOFF_2
 	_check_card(game, true, "CONTRACT 2 · Salvage 64/324", short, "RANK 1 · SCRAP POST · 8 crew", 64.0 / 324.0)
 	_assert_equal(orders.contract_button, button, "payoff keeps the original button")
 	_assert_equal(orders.contract_auto_box.button_pressed, automatic, "AUTO-SIGN state retained")

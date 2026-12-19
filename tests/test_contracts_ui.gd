@@ -6,8 +6,8 @@ extends "res://tests/contracts_base.gd"
 # their priority, and the WELCOME BACK line.
 
 const MIN_SCROLL_HEIGHT := 150.0
-const TOOLTIP_1 := "Pays now. Back in 4:00. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock."
-const TOOLTIP_3 := "Pays now. Back in 6:00. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock."
+const TOOLTIP_1 := "Reward on completion. Back in 4:00.\nEarn rank 1 · +10 mood · +1 Reclaimer slot\nKeeps 64 salvage in stock."
+const TOOLTIP_3 := "Reward on completion. Back in 6:00.\nEarn rank 3 · +10 mood · +1 Reclaimer slot\nKeeps 64 salvage in stock."
 
 
 func _run() -> void:

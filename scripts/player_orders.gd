@@ -9032,7 +9032,7 @@ const CONTRACT_TEXT := {
 	"sign_blueprint": "CONTRACT %d · Finish builds",
 	"sign_hungry": "CONTRACT %d · Crew hungry",
 	"cost": "Cost · %d salvage · %d meals",
-	"tooltip": "Pays now. Back in %s. Rank, +10 mood payday; ranks 1-4 add a Reclaimer slot. Keeps 64 salvage in stock.",
+	"tooltip": "Reward on completion. Back in %s.\n%s\nKeeps 64 salvage in stock.",
 	"salvage": "Needs %d salvage (keeps 64)",
 	"meals": "Needs %d meals",
 	"blueprint": "Waits for blueprints",
@@ -9505,7 +9505,7 @@ func _refresh_contracts() -> void:
 			_:
 				contract_button.text = CONTRACT_TEXT.sign % [n, price, VaultGame.CONTRACT_MEALS]
 		contract_button.disabled = reason != ""
-		var tooltip: String = CONTRACT_TEXT.tooltip % contract_clock(VaultGame.contract_duration(n))
+		var tooltip: String = CONTRACT_TEXT.tooltip % [contract_clock(VaultGame.contract_duration(n)), contract_payoff_text()]
 		var short := contract_short_text(reason)
 		if not short.is_empty():
 			var cost: String = CONTRACT_TEXT.cost % [price, VaultGame.CONTRACT_MEALS]
