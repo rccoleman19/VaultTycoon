@@ -106,6 +106,7 @@ run_godot_check rank13-payoff --script res://tests/test_rank13_payoff.gd
 run_godot_check autosign-payoff --script res://tests/test_autosign_payoff.gd
 run_godot_check away-overtime --script res://tests/test_away_overtime.gd
 run_godot_check wing-ledger --script res://tests/test_wing_ledger.gd
+run_godot_check wing-ledger-filters --script res://tests/test_wing_ledger_filters.gd
 run_godot_check vault-audio --script res://tests/test_vault_audio.gd
 run_godot_check comfort --script res://tests/test_comfort.gd
 run_godot_check feast --script res://tests/test_feast.gd

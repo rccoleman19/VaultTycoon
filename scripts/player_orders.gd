@@ -224,6 +224,33 @@ const WINGS_BUTTON_SHORT_TEXT := "WINGS"
 # The briefing card's 18 px margins and 3 px border on each side: 560 px leaves 518 px for the row.
 const BRIEFING_ROW_INSET := 42.0
 const LEDGER_TITLE := "WING LEDGER"
+enum LedgerView { ALL, UNSTARRED, BELOW_THREE, NO_CHARTER }
+const LEDGER_VIEWS := {
+	LedgerView.ALL: {
+		"title": LEDGER_TITLE,
+		"button": "UN-STARRED ONLY",
+		"tooltip": "Showing all recorded wings. Next: ungraded wings.",
+		"empty": "",
+	},
+	LedgerView.UNSTARRED: {
+		"title": LEDGER_TITLE + " · UN-STARRED",
+		"button": "BELOW ★★★",
+		"tooltip": "Showing ungraded wings. Next: one- and two-star wins.",
+		"empty": "Every recorded wing has a grade.",
+	},
+	LedgerView.BELOW_THREE: {
+		"title": LEDGER_TITLE + " · BELOW ★★★",
+		"button": "NO ★ CHARTER",
+		"tooltip": "Showing one- and two-star wins. Next: won wings without ★ CHARTER.",
+		"empty": "No recorded wings have a one- or two-star grade.",
+	},
+	LedgerView.NO_CHARTER: {
+		"title": LEDGER_TITLE + " · NO CHARTER",
+		"button": "ALL WINGS",
+		"tooltip": "Showing won wings below rank 13 (no ★ CHARTER yet). Next: all wings.",
+		"empty": "No won wings are missing ★ CHARTER.",
+	},
+}
 const LEDGER_SELECT_HINT := "SELECT puts the wing in the briefing. Nothing starts until you begin."
 const LEDGER_VIEW_HINT := "View only during a shift. Choose a wing at the opening briefing."
 const LEDGER_PAGE_ROWS := 8
@@ -235,6 +262,7 @@ const LEDGER_ROW_SEPARATION := 8
 var briefing_wings_button: Button
 var wing_ledger_overlay: Control
 var wing_ledger_panel: PanelContainer
+var wing_ledger_title: Label
 var wing_ledger_filter_button: Button
 var wing_ledger_header: Label
 var wing_ledger_empty: Label
@@ -251,7 +279,7 @@ var _wing_ledger_fit_queued := false
 # The one catalog read: {"usable", "wings": {key: record}, "best": {key: run}, "best_on"}; {} when hidden.
 var _ledger_snapshot: Dictionary = {}
 var _ledger_page := 0
-var _ledger_unstarred_only := false
+var _ledger_view := LedgerView.ALL
 var help_button: Button
 var sound_button: Button
 var breach_warning_panel: PanelContainer
@@ -5823,13 +5851,13 @@ func _build_wing_ledger() -> void:
 	margin.add_child(content)
 	var title_row := HBoxContainer.new()
 	content.add_child(title_row)
-	var title := Label.new()
-	title.name = "WingLedgerTitle"
-	title.text = LEDGER_TITLE
-	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Color("efc56b"))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_row.add_child(title)
+	wing_ledger_title = Label.new()
+	wing_ledger_title.name = "WingLedgerTitle"
+	wing_ledger_title.text = LEDGER_TITLE
+	wing_ledger_title.add_theme_font_size_override("font_size", 24)
+	wing_ledger_title.add_theme_color_override("font_color", Color("efc56b"))
+	wing_ledger_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(wing_ledger_title)
 	wing_ledger_filter_button = Button.new()
 	wing_ledger_filter_button.name = "WingLedgerFilter"
 	wing_ledger_filter_button.custom_minimum_size.x = 156
@@ -5843,7 +5871,6 @@ func _build_wing_ledger() -> void:
 	content.add_child(wing_ledger_header)
 	wing_ledger_empty = Label.new()
 	wing_ledger_empty.name = "WingLedgerEmpty"
-	wing_ledger_empty.text = "Every recorded wing has a grade."
 	content.add_child(wing_ledger_empty)
 	for index in LEDGER_PAGE_ROWS:
 		var row := HBoxContainer.new()
@@ -5949,7 +5976,7 @@ func show_wing_ledger(visible: bool) -> void:
 		_configure_briefing_focus(_briefing_is_opening)
 		_focus_first_briefing_control(_briefing_is_opening)
 		return
-	_ledger_unstarred_only = false
+	_ledger_view = LedgerView.ALL
 	_ledger_page = 0
 	wing_ledger_overlay.visible = true
 	_render_wing_ledger()
@@ -5965,7 +5992,7 @@ func ledger_page() -> int:
 func _toggle_ledger_filter() -> void:
 	if not is_wing_ledger_open():
 		return
-	_ledger_unstarred_only = not _ledger_unstarred_only
+	_ledger_view = ((_ledger_view + 1) % LedgerView.size()) as LedgerView
 	_ledger_page = 0
 	_render_wing_ledger()
 	wing_ledger_filter_button.grab_focus()
@@ -5973,8 +6000,15 @@ func _toggle_ledger_filter() -> void:
 
 func _filtered_ledger_entries() -> Array[Dictionary]:
 	var entries := ledger_entries()
-	if _ledger_unstarred_only:
-		return entries.filter(func(entry: Dictionary) -> bool: return entry.record.best_stars == null)
+	match _ledger_view:
+		LedgerView.UNSTARRED:
+			return entries.filter(func(entry: Dictionary) -> bool: return entry.record.best_stars == null)
+		LedgerView.BELOW_THREE:
+			return entries.filter(func(entry: Dictionary) -> bool:
+				return entry.record.best_stars != null and int(entry.record.best_stars) < 3)
+		LedgerView.NO_CHARTER:
+			return entries.filter(func(entry: Dictionary) -> bool:
+				return bool(entry.record.ever_won) and int(entry.record.best_rank) < VaultGame.PRIME_COMPLETE_RANK)
 	return entries
 
 
@@ -6003,7 +6037,11 @@ func step_ledger_page(direction: int) -> void:
 func _render_wing_ledger(entries: Array[Dictionary] = _filtered_ledger_entries()) -> void:
 	var pages := ledger_page_count(entries.size())
 	_ledger_page = clampi(_ledger_page, 0, pages - 1)
-	wing_ledger_filter_button.text = "ALL WINGS" if _ledger_unstarred_only else "UN-STARRED ONLY"
+	var view: Dictionary = LEDGER_VIEWS[_ledger_view]
+	wing_ledger_title.text = view.title
+	wing_ledger_filter_button.text = view.button
+	wing_ledger_filter_button.tooltip_text = view.tooltip
+	wing_ledger_empty.text = view.empty
 	wing_ledger_empty.visible = entries.is_empty()
 	wing_ledger_hint.text = LEDGER_SELECT_HINT if _briefing_is_opening else LEDGER_VIEW_HINT
 	wing_ledger_header.text = ledger_header_text()

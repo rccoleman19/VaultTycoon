@@ -453,7 +453,7 @@ func _test_help_read_only() -> void:
 			_key(game, KEY_TAB, true)
 			_assert_equal(_focus(game), toggle, "Shift+Tab returns to the toggle")
 		_key(game, KEY_ENTER)
-		_assert_equal([_focus(game), toggle.text, _row_texts(game).size()], [toggle, "ALL WINGS", 2], "HELP filter keeps focus and hides the graded wing")
+		_assert_equal([_focus(game), toggle.text, _row_texts(game).size()], [toggle, "BELOW ★★★", 2], "HELP filter keeps focus and hides the graded wing")
 		_assert_view_only(orders)
 		game._process(10.0)
 		_assert_equal([game.is_simulation_paused(), game.user_paused, game.simulation_speed, game.day_cycle.elapsed_seconds, game._simulation_accumulator], [true, paused, 3, elapsed, remainder], "modal time never accumulates")
@@ -594,7 +594,7 @@ func _test_unstarred() -> void:
 	_assert_equal(orders.wing_ledger_page_label.text, "PAGE 2/3", "all 17 wings span three pages")
 	toggle.grab_focus()
 	_key(game, KEY_ENTER)
-	_assert_equal([_focus(game), toggle.text, orders.wing_ledger_pager.visible, orders.wing_ledger_page_label.text], [toggle, "ALL WINGS", true, "PAGE 1/2"], "filter keeps focus and starts nine wings at page one")
+	_assert_equal([_focus(game), toggle.text, orders.wing_ledger_pager.visible, orders.wing_ledger_page_label.text], [toggle, "BELOW ★★★", true, "PAGE 1/2"], "filter keeps focus and starts nine wings at page one")
 	_assert_equal([orders.wing_ledger_header.text, orders.wing_ledger_footer.text], totals, "header and CHARTER still count graded wings")
 	var keys := []
 	for text: String in _row_texts(game):
@@ -608,7 +608,9 @@ func _test_unstarred() -> void:
 	orders.step_ledger_page(1)
 	_assert_equal(orders.ledger_page(), 1, "filtered paging stops at page two")
 	toggle.pressed.emit()
-	_assert_equal([orders.wing_ledger_page_label.text, _focus(game)], ["PAGE 1/3", toggle], "returning to all resets the page and keeps focus")
+	toggle.pressed.emit()
+	toggle.pressed.emit()
+	_assert_equal([orders.wing_ledger_page_label.text, _focus(game), toggle.text], ["PAGE 1/3", toggle, "UN-STARRED ONLY"], "returning to all resets the page and keeps focus")
 	toggle.pressed.emit()
 	_assert_equal(_counts(game), [0, 0], "paging and filtering use the snapshot")
 	orders.show_wing_ledger(false)
@@ -640,7 +642,9 @@ func _test_empty_filter() -> void:
 	_key(game, KEY_TAB)
 	_assert_equal(_focus(game), toggle, "Tab wraps to the toggle")
 	_key(game, KEY_ENTER)
-	_assert_true(not orders.wing_ledger_empty.visible and orders.wing_ledger_pager.visible and _row_texts(game).size() == 8, "ALL WINGS restores rows and pager")
+	toggle.pressed.emit()
+	toggle.pressed.emit()
+	_assert_true(not orders.wing_ledger_empty.visible and orders.wing_ledger_pager.visible and _row_texts(game).size() == 8 and toggle.text == "UN-STARRED ONLY", "ALL WINGS restores rows and pager")
 	_dispose(game)
 
 
