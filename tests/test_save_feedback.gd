@@ -338,7 +338,8 @@ func _transitions() -> void:
 			_roll(game)
 			_status(game, PRIMARY)
 			slots.primary = "newer"
-			_silent_roll(game)
+			_roll(game)
+			_status(game, "Progress not saved. A newer Vault Tycoon save was left untouched.")
 			slots.primary = "ok"
 			_roll(game)
 			_status(game, RECOVERED)
@@ -400,7 +401,7 @@ func _pending_refusal() -> void:
 	_roll(game)
 	_status(game, DONE, 10.0)
 	game._process(10.0)
-	_assert_equal(game.status_message_left, 0.0, "refusal drops stale warning")
+	_status(game, "Wing saved. Day checkpoint needs a newer Vault Tycoon.")
 	slots.checkpoint = "ok"
 	_roll(game)
 	_status(game, RECOVERED)
@@ -796,7 +797,8 @@ func _renewed_primary_failure() -> void:
 	_status(game, PRIMARY)
 	slots.primary = "ok"
 	slots.checkpoint = "newer"
-	_silent_roll(game)
+	_roll(game)
+	_status(game, "Wing saved. Day checkpoint needs a newer Vault Tycoon.")
 	slots.primary = "fail"
 	slots.checkpoint = "ok"
 	_roll(game)

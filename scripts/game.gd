@@ -119,9 +119,13 @@ var outcome_save_refused := false
 var outcome_save_failed := false
 const PRIMARY_WARNING := "Progress not saved. Retry with MENU → SAVE."
 const CHECKPOINT_WARNING := "Wing saved. Day checkpoint failed."
+const NEWER_PRIMARY_WARNING := "Progress not saved. A newer Vault Tycoon save was left untouched."
+const NEWER_CHECKPOINT_WARNING := "Wing saved. Day checkpoint needs a newer Vault Tycoon."
 const SAVE_RECOVERY := "Autosave working again."
+# Suppress repeated failures and refusals alike. Only failures earn recovery feedback.
 var _autosave_failure := ""
 var _autosave_needs_recovery := false
+var _suspend_refused_newer := false
 var _pending_save_warning := ""
 var _wing_records: WingRecords = null
 # Records + ladder C3: this run's record as written at the finish transition, for the outcome
@@ -507,14 +511,20 @@ func _notification(what: int) -> void:
 			if VaultAway.is_eligible(keep_running, ended, outcome) and _away_paused_at < 0:
 				var now := _away_now()
 				save_game(false)
+				_suspend_refused_newer = _primary_write == WriteOutcome.REFUSED_NEWER
 				_away_paused_at = now
 		NOTIFICATION_APPLICATION_RESUMED:
 			if _away_paused_at >= 0:
 				var paused_at := _away_paused_at
 				_away_paused_at = -1
+				var refused := _suspend_refused_newer
+				_suspend_refused_newer = false
 				_simulation_accumulator = 0.0
 				var seconds := _away_now() - paused_at
-				start_away_catchup(VaultAway.ticks_for(seconds), seconds)
+				# A replay reports its own settlement, even if it stops immediately.
+				var started := start_away_catchup(VaultAway.ticks_for(seconds), seconds)
+				if refused and not started:
+					_queue_autosave_warning(NEWER_PRIMARY_WARNING)
 		NOTIFICATION_WM_CLOSE_REQUEST:
 			if VaultAway.is_eligible(keep_running, ended, outcome):
 				save_game(false)
@@ -1737,12 +1747,11 @@ func save_game(show_message := true, path := "") -> bool:
 			_session_departure = {}
 			# A departure write is provisional until its primary has been verified.
 			_protect_external_save = switching
-		# Manual feedback supersedes any queued result. Only a successful retry
-		# resolves a primary failure, and it never announces autosave recovery.
-		if show_message or (written == WriteOutcome.OK and _pending_save_warning == PRIMARY_WARNING):
+		# A successful primary retry resolves either primary warning without announcing recovery.
+		if show_message or (written == WriteOutcome.OK and _pending_save_warning in [PRIMARY_WARNING, NEWER_PRIMARY_WARNING]):
 			_pending_save_warning = ""
 		if show_message:
-			if written == WriteOutcome.OK and _autosave_failure == PRIMARY_WARNING:
+			if written == WriteOutcome.OK and _autosave_failure in [PRIMARY_WARNING, NEWER_PRIMARY_WARNING]:
 				_autosave_failure = ""
 			if ended and outcome == "win" and written == WriteOutcome.OK:
 				outcome_save_refused = false
@@ -3239,20 +3248,26 @@ func _save_keep_running_progress() -> void:
 	var failure := _save_progress()
 	if not failure.is_empty():
 		_autosave_needs_recovery = true
-		if failure == _autosave_failure:
-			return
-		_autosave_failure = failure
-		_pending_save_warning = failure
-	else:
-		# A refusal ends duplicate suppression. Only two successful writes recover.
+		_queue_autosave_warning(failure)
+	elif _primary_write == WriteOutcome.REFUSED_NEWER:
+		_queue_autosave_warning(NEWER_PRIMARY_WARNING)
+	elif _checkpoint_write == WriteOutcome.REFUSED_NEWER:
+		_queue_autosave_warning(NEWER_CHECKPOINT_WARNING)
+	elif _primary_write == WriteOutcome.OK and _checkpoint_write == WriteOutcome.OK:
 		_autosave_failure = ""
-		if _primary_write != WriteOutcome.OK or _checkpoint_write != WriteOutcome.OK:
-			_pending_save_warning = ""
-		elif _autosave_needs_recovery:
+		if _autosave_needs_recovery:
 			_autosave_needs_recovery = false
 			_pending_save_warning = SAVE_RECOVERY
 		elif _pending_save_warning != SAVE_RECOVERY:
 			_pending_save_warning = ""
+		_flush_save_warning()
+
+
+func _queue_autosave_warning(warning: String) -> void:
+	if warning == _autosave_failure:
+		return
+	_autosave_failure = warning
+	_pending_save_warning = warning
 	_flush_save_warning()
 
 
@@ -3678,6 +3693,7 @@ func _reset_keep_running() -> void:
 	if not away_active():
 		_autosave_failure = ""
 		_autosave_needs_recovery = false
+		_suspend_refused_newer = false
 		_pending_save_warning = ""
 	keep_running = false
 	keep_running_seconds = 0.0
