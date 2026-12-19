@@ -90,6 +90,7 @@ var breach_focus_button: Button
 var right_scroll: ScrollContainer
 var details_box: VBoxContainer
 var details_toggle: Button
+var crew_rating_live: Label
 # Divides the pinned summary from the roster; hidden while DETAILS opens at the top of the scroll.
 var summary_separator: HSeparator
 var _details_expanded := false
@@ -472,12 +473,24 @@ func _build_interface() -> void:
 		row.pressed.connect(_on_wing_order_pressed.bind(order_id))
 		wing_order_rows[order_id] = row
 		wing_orders_box.add_child(row)
+	var details_row := HBoxContainer.new()
+	summary.add_child(details_row)
+	crew_rating_live = Label.new()
+	crew_rating_live.name = "CrewRatingLive"
+	crew_rating_live.visible = false
+	crew_rating_live.add_theme_font_size_override("font_size", 13)
+	crew_rating_live.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	crew_rating_live.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	crew_rating_live.mouse_filter = Control.MOUSE_FILTER_STOP
+	crew_rating_live.focus_mode = Control.FOCUS_NONE
+	details_row.add_child(crew_rating_live)
 	details_toggle = Button.new()
+	details_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details_toggle.text = "DETAILS ▸"
 	details_toggle.tooltip_text = "Show or hide remaining alerts, mood, power, air, hatch, and light readouts."
 	details_toggle.custom_minimum_size.y = 26
 	details_toggle.pressed.connect(_toggle_details_rail)
-	summary.add_child(details_toggle)
+	details_row.add_child(details_toggle)
 	# DETAILS readouts sit at the top of the roster/inspector scroll (added below), so opening them
 	# never pushes the inspector off a 1280x720 screen once the post-seal offer and orders show.
 	details_box = VBoxContainer.new()
@@ -1723,6 +1736,7 @@ func _paint_hud() -> void:
 	_refresh_breach()
 	_refresh_inspector()
 	_refresh_alerts(objective_step)
+	_refresh_crew_rating_live()
 	_refresh_checklist()
 
 
@@ -7243,16 +7257,51 @@ func crew_grade() -> Dictionary:
 		if resident.needs.food < 20.0 or resident.needs.rest < 15.0:
 			critical += 1
 	var reasons: Array[String] = []
+	var short_reason := "on track"
 	if lost > 0:
 		reasons.append("%d of %d crew lost" % [lost, crew])
+		short_reason = "crew lost"
 	if game.breach_system.has_opened():
 		reasons.append("hatch opened")
+		short_reason = "hatch opened"
+	# Permanent reasons come first. Both recoverable conditions share one check.
+	var permanent_count := reasons.size()
 	if break_risk > 0:
 		reasons.append("%d survivor%s at BREAK RISK" % [break_risk, "" if break_risk == 1 else "s"])
+		short_reason = "BREAK RISK"
 	if critical > 0:
 		reasons.append("%d survivor%s CRITICAL" % [critical, "" if critical == 1 else "s"])
+		if break_risk == 0:
+			short_reason = "CRITICAL"
 	var failed := int(lost > 0) + int(game.breach_system.has_opened()) + int(break_risk > 0 or critical > 0)
-	return {"stars": maxi(1, 3 - failed), "reasons": reasons}
+	return {
+		"stars": maxi(1, 3 - failed), "reasons": reasons,
+		"short_reason": short_reason, "permanent_count": permanent_count,
+	}
+
+
+func _refresh_crew_rating_live() -> void:
+	crew_rating_live.visible = (
+		game.wing_seed != VaultGame.LEGACY_WING_SEED and not _briefing_is_opening
+		and not game.ended and game.outcome != "death" and not game.keep_running
+		and not game.away_active() and not is_away_card_open()
+	)
+	if not crew_rating_live.visible:
+		return
+	var grade := crew_grade()
+	var stars := int(grade.stars)
+	var text := "CREW " + ledger_grade(stars)
+	if stars > 1:
+		text += " · " + grade.short_reason
+	crew_rating_live.text = text
+	crew_rating_live.add_theme_color_override("font_color", CREW_GRADE_COLORS[stars - 1])
+	var tip := "Projected crew rating if the shift were won now."
+	if stars == 3:
+		tip += " Keep every crew member alive and steady, and keep the hatch closed."
+	for i in grade.reasons.size():
+		var duration := "(permanent)" if i < grade.permanent_count else "(can recover)"
+		tip += "\n%s %s" % [grade.reasons[i], duration]
+	crew_rating_live.tooltip_text = tip
 
 
 func format_crew_grade(grade: Dictionary) -> String:
