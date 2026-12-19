@@ -9047,6 +9047,7 @@ const CONTRACT_TEXT := {
 	"hungry_next": "Next: YOU keep meals coming · THEY feed the crew for Contract %d",
 }
 var contract_button: Button
+var contract_payoff_label: Label
 var contract_auto_box: CheckBox
 # PRIME WORKS (slice 5): a WORKS button beside AUTO-SIGN opens a modal on the Work Priorities pattern.
 const PRIME_WORKS_TEXT := {
@@ -9313,6 +9314,15 @@ func _build_annex_card(parent: Control) -> void:
 	contract_button.add_theme_stylebox_override("disabled", sign_disabled)
 	contract_button.pressed.connect(func() -> void: game.sign_contract())
 	annex_box.add_child(contract_button)
+	contract_payoff_label = Label.new()
+	contract_payoff_label.name = "ContractPayoff"
+	contract_payoff_label.visible = false
+	contract_payoff_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	contract_payoff_label.add_theme_font_size_override("font_size", 12)
+	contract_payoff_label.add_theme_color_override("font_color", Color("75d4b4"))
+	contract_payoff_label.focus_mode = Control.FOCUS_NONE
+	contract_payoff_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	annex_box.add_child(contract_payoff_label)
 	contract_auto_box = CheckBox.new()
 	contract_auto_box.name = "ContractAuto"
 	contract_auto_box.visible = false
@@ -9366,6 +9376,8 @@ func _refresh_annex() -> void:
 	if not annex_box.visible:
 		deep_wing_button.visible = false
 		contract_button.visible = false
+		contract_payoff_label.visible = false
+		contract_payoff_label.text = ""
 		contract_auto_box.visible = false
 		contract_auto_row.visible = false
 		prime_works_button.visible = false
@@ -9379,6 +9391,7 @@ func _refresh_annex() -> void:
 	deep_wing_button.visible = deep_wing_shown and game.deep_wing_available()
 	var contracts_shown := deep_wing_shown and game.contracts_unlocked()
 	contract_button.visible = contracts_shown and not game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE
+	contract_payoff_label.visible = contracts_shown and game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE and not outcome_panel.visible
 	contract_auto_box.visible = contracts_shown
 	contract_auto_row.visible = contracts_shown
 	prime_works_button.visible = contracts_shown and game.contracts_done >= VaultGame.CONTRACT_SLOT_RANKS
@@ -9448,6 +9461,14 @@ func contract_header_text() -> String:
 	return CONTRACT_TEXT.rank % [game.contracts_done, VaultGame.contract_title(game.contracts_done), crew]
 
 
+func contract_payoff_text() -> String:
+	var n := mini(game.contract_number(), VaultGame.CONTRACT_MAX_DONE)
+	var extra := VaultGame.contract_payoff_suffix(n, game.charter_marks)
+	if extra.is_empty():
+		extra = " · " + VaultGame.contract_title(n)
+	return "Earn rank %d · +10 mood" % n + extra
+
+
 func contract_short_text(reason: String) -> String:
 	match reason:
 		"salvage":
@@ -9465,6 +9486,7 @@ func contract_short_text(reason: String) -> String:
 func _refresh_contracts() -> void:
 	var n := game.contract_number()
 	annex_header.text = contract_header_text()
+	contract_payoff_label.text = contract_payoff_text() if game.contract_active else ""
 	if game.contract_active:
 		annex_bar.value = clampf(game.contract_elapsed / VaultGame.contract_duration(n), 0.0, 1.0)
 	else:

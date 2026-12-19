@@ -412,7 +412,11 @@ func _test_card_unchanged() -> void:
 	orders.refresh()
 	await _layout()
 	var card: Array = []
+	var payoff := orders.annex_box.get_node_or_null("ContractPayoff") as Label
+	_assert_true(payoff != null and not payoff.visible, "rank 12 idle: ContractPayoff exists and is hidden")
 	for child: Node in orders.annex_box.get_children():
+		if child == payoff:
+			continue
 		var control := child as Control
 		card.append([control.visible, control.get_global_rect()])
 	_assert_variants_equal(card, BASE_CARD, "rank 12: the card's rows equal f5740102's")

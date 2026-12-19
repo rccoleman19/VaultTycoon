@@ -12,7 +12,7 @@ const BASE_ROW_HEIGHT := 17.0
 const RAIL_WIDTH := 284.0
 # 75c2ff84 geometry for the unlocked rank-3 fixture (measured there): the CheckBox and every visible card row.
 const BASE_RANK3_IDLE := [Rect2(983, 154, 284, 18), Rect2(983, 174, 284, 8), Rect2(983, 184, 284, 32), Rect2(983, 218, 284, 17)]
-const BASE_RANK3_RUNNING := [Rect2(983, 176, 284, 18), Rect2(983, 196, 284, 8), Rect2(983, 206, 284, 17)]
+const BASE_RANK3_RUNNING := [Rect2(983, 176, 284, 18), Rect2(983, 196, 284, 8), Rect2(983, 206, 284, 17), Rect2(983, 225, 284, 17)]
 
 
 func _run() -> void:
@@ -162,6 +162,9 @@ func _test_base_geometry() -> void:
 			if (child as Control).visible:
 				rows.append((child as Control).get_global_rect())
 		var label := "running" if running else "idle"
+		if running:
+			var payoff := game.player_orders.annex_box.get_node_or_null("ContractPayoff") as Label
+			_assert_true(payoff != null and payoff.is_visible_in_tree(), "rank 3 running: ContractPayoff visible")
 		_assert_variants_equal(rows, BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE, "rank 3 %s: card rows at 75c2ff84's rects" % label)
 		var box_rect: Rect2 = (BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE)[-1]
 		_assert_equal(game.player_orders.contract_auto_box.get_global_rect(), box_rect, "rank 3 %s: the CheckBox at 75c2ff84's rect" % label)
