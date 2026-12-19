@@ -124,6 +124,7 @@ run_godot_check anniversary-cap --script res://tests/test_anniversary_cap.gd
 run_godot_check away-save --script res://tests/test_away_save.gd
 run_godot_check away-ui --script res://tests/test_away_ui.gd
 run_godot_check welcome-back-annex-progress --script res://tests/test_welcome_back_annex_progress.gd
+run_godot_check welcome-back-deep-wing-progress --script res://tests/test_welcome_back_deep_wing_progress.gd
 run_godot_check polish-game --script res://tests/test_polish_game.gd
 run_godot_check polish-ui --script res://tests/test_polish_ui.gd
 run_godot_check next-lag --script res://tests/test_next_lag.gd

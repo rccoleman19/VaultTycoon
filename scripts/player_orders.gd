@@ -280,6 +280,7 @@ var away_bar: ProgressBar
 var away_day_label: Label
 var away_lines: Array[Label] = []
 var away_annex_label: Label
+var away_deep_label: Label
 var away_button_row: HBoxContainer
 var away_resume_button: Button
 var away_stay_button: Button
@@ -6127,7 +6128,6 @@ func _build_away_card() -> void:
 		margin.add_theme_constant_override(side, 18)
 	away_panel.add_child(margin)
 	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation", 6)
 	margin.add_child(content)
 	away_title = Label.new()
 	away_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -6169,6 +6169,17 @@ func _build_away_card() -> void:
 	away_annex_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	away_annex_label.visible = false
 	content.add_child(away_annex_label)
+	away_deep_label = Label.new()
+	away_deep_label.name = "AwayDeepWingProgress"
+	away_deep_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	away_deep_label.add_theme_font_size_override("font_size", 14)
+	away_deep_label.add_theme_color_override("font_color", Color("8faeb7"))
+	away_deep_label.focus_mode = Control.FOCUS_NONE
+	away_deep_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	away_deep_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	away_deep_label.visible = false
+	content.add_child(away_deep_label)
+	_update_away_spacing()
 	away_button_row = HBoxContainer.new()
 	away_button_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	away_button_row.add_theme_constant_override("separation", 12)
@@ -6227,6 +6238,7 @@ func _on_away_progress(done: int, total: int, day: int) -> void:
 		_away_shown_day = -1
 		away_title.text = "CATCHING UP"
 		_set_away_annex_text("")
+		_set_away_deep_text("")
 		away_subtitle.visible = false
 		away_bar.visible = true
 		away_day_label.visible = true
@@ -6604,8 +6616,46 @@ func _away_annex_text(report: Dictionary) -> String:
 func _set_away_annex_text(text: String) -> void:
 	away_annex_label.text = text
 	away_annex_label.visible = not text.is_empty()
+	_update_away_spacing()
+
+
+func _update_away_spacing() -> void:
 	var content := away_annex_label.get_parent() as VBoxContainer
-	content.add_theme_constant_override("separation", 3 if away_annex_label.visible else 6)
+	content.add_theme_constant_override("separation", 3 if (away_annex_label.visible or away_deep_label.visible) else 6)
+
+
+func _away_deep_text(report: Dictionary) -> String:
+	if game.ended or bool(report.get("rolled_back", false)) or bool(report.get("annex_opened", false)):
+		return ""
+	if not str(report.get("stop", "")).is_empty() or not report.get("recruits", []).is_empty():
+		return ""
+	# A paid Annex can unlock the stage before there is room for Eko.
+	if game.annex_resident() == null or away_annex_label.visible:
+		return ""
+	var stage := game.deep_wing_stage
+	if stage < 0 or stage >= game.deep_wing_stages():
+		return ""
+	var numeral := VaultGame.deep_wing_numeral(stage)
+	var recruit: String = VaultGame.DEEP_WING_NAMES[stage]
+	if game.deep_wing_waiting_for_room():
+		var cells := VaultGame.annex_room_cells_text(game.annex_room_short())
+		return "Deep Wing %s ready · Free %s for %s" % [numeral, cells, recruit]
+	if game.deep_wing_waiting_for_air():
+		return "Deep Wing %s ready · Power another Air Recycler for %s" % [numeral, recruit]
+	if game.deep_wing_active and not game.deep_wing_quotas_met():
+		return "Deep Wing %s for %s · Meals %d/%d · Salvage %d/%d" % [
+			numeral, recruit, game.deep_wing_meals, game.deep_wing_meals_quota(),
+			game.deep_wing_salvage, game.deep_wing_salvage_quota(),
+		]
+	if game.deep_wing_available():
+		return "Begin Deep Wing %s to recruit %s" % [numeral, recruit]
+	return ""
+
+
+func _set_away_deep_text(text: String) -> void:
+	away_deep_label.text = text
+	away_deep_label.visible = not text.is_empty()
+	_update_away_spacing()
 
 
 func _on_away_finished(report: Dictionary) -> void:
@@ -6647,6 +6697,7 @@ func _on_away_finished(report: Dictionary) -> void:
 			line.add_theme_font_size_override("font_size", font_size)
 			line.add_theme_color_override("font_color", style[1])
 	_set_away_annex_text(_away_annex_text(report))
+	_set_away_deep_text(_away_deep_text(report))
 	away_button_row.visible = true
 	_show_away_card()
 	_configure_briefing_focus(false)
@@ -6656,6 +6707,7 @@ func _on_away_finished(report: Dictionary) -> void:
 func _close_away_card(resume: bool) -> void:
 	away_panel.visible = false
 	_set_away_annex_text("")
+	_set_away_deep_text("")
 	_away_backdrop.visible = false
 	if _away_hid_architect:
 		_away_hid_architect = false
