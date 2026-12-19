@@ -262,6 +262,7 @@ var outcome_goal_label: Label
 var outcome_resume_button: Button
 var outcome_retry_button: Button
 var outcome_retry_reason: Label
+var outcome_away_hint: Label
 var _outcome_backdrop: ColorRect
 var _outcome_legacy_row: HBoxContainer
 var _outcome_recap_row: HBoxContainer
@@ -1443,6 +1444,17 @@ func _build_outcome() -> void:
 	outcome_retry_reason.add_theme_color_override("font_color", Color("b8bdc9"))
 	outcome_retry_reason.visible = false
 	content.add_child(outcome_retry_reason)
+	outcome_away_hint = Label.new()
+	outcome_away_hint.name = "OutcomeAwayHint"
+	outcome_away_hint.text = "KEEP RUNNING · Your vault can keep going while you are away."
+	outcome_away_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	outcome_away_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	outcome_away_hint.focus_mode = Control.FOCUS_NONE
+	outcome_away_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outcome_away_hint.add_theme_font_size_override("font_size", 14)
+	outcome_away_hint.add_theme_color_override("font_color", Color("75d4b4"))
+	outcome_away_hint.visible = false
+	content.add_child(outcome_away_hint)
 	_size_outcome_recap_buttons()
 	outcome_panel.visible = false
 
@@ -6724,6 +6736,16 @@ func refresh_win_text(survivors: int) -> void:
 	elif game.outcome_save_failed:
 		sentence = "Win not saved. Retry with MENU → SAVE."
 	outcome_text.text = "The pressure breach was contained, breathable air was restored, and the wing remained inhabited through seven full days. %d resident%s survived. %s" % [survivors, "" if survivors == 1 else "s", sentence]
+	_refresh_outcome_away_hint()
+
+
+func _refresh_outcome_away_hint() -> void:
+	outcome_away_hint.visible = (
+		outcome_panel.visible and game.ended and game.outcome == "win"
+		and not game.keep_running and not game.away_active()
+		and keep_running_button != null and keep_running_button.visible
+		and not game.outcome_save_failed and not game.outcome_save_refused
+	)
 
 
 func _show_loss_grade(resumable: bool) -> void:
@@ -6802,6 +6824,7 @@ func show_outcome(won: bool, survivors: int) -> void:
 			outcome_best.text += outcome_record.text.substr(unlock_start)
 		outcome_record.visible = false
 	_show_keep_running_button(won)
+	_refresh_outcome_away_hint()
 	_show_outcome_goal(won, current)
 	if resumable:
 		for button: Button in [outcome_resume_button, outcome_retry_button]:
@@ -7026,6 +7049,7 @@ func hide_outcome() -> void:
 		if focus_owner != null and outcome_panel.is_ancestor_of(focus_owner):
 			focus_owner.release_focus()
 		outcome_panel.visible = false
+		_refresh_outcome_away_hint()
 		_outcome_backdrop.visible = false
 		for button: Button in [outcome_resume_button, outcome_retry_button]:
 			button.focus_next = NodePath()
@@ -8356,6 +8380,7 @@ func _show_keep_running_button(won: bool) -> void:
 		keep_running_button = Button.new()
 		keep_running_button.name = "KeepRunningButton"
 		keep_running_button.text = KEEP_RUNNING_TEXT.button
+		keep_running_button.tooltip_text = "Away progress starts after 5+ minutes away, up to 12 vault days.\nCatch-up stops early if your crew needs you."
 		keep_running_button.pressed.connect(func() -> void: game.start_keep_running())
 		own_row.add_child(keep_running_button)
 	keep_running_button.visible = won and game.can_keep_running()
