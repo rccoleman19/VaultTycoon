@@ -203,7 +203,8 @@ func _loaded() -> void:
 
 	game = _game(0)
 	_win(game)
-	_assert_false(game.records_enabled() or game.player_orders.outcome_goal_label.visible, "seed zero has no record or goal")
+	_assert_false(game.records_enabled(), "seed zero has no records")
+	_assert_equal([game.player_orders.outcome_goal_label.visible, game.player_orders.outcome_goal_label.text], [true, "NEXT GOAL · NEW WING · Numbered wings keep your records"], "seed zero win points to numbered wings")
 	_hint(game.player_orders, true, "seed zero")
 	_dispose(game)
 

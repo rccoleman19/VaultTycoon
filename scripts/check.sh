@@ -274,6 +274,7 @@ run_godot_check relay-lumen-old-save --script res://tests/test_relay_lumen_old_s
 run_godot_check briefing-stepper-focus --script res://tests/test_briefing_stepper_focus.gd
 run_godot_check records-finish --script res://tests/test_records_finish.gd
 run_godot_check wing-goals --script res://tests/test_wing_goals.gd
+run_godot_check intro-wing-goal --script res://tests/test_intro_wing_goal.gd
 run_godot_check sublevel --script res://tests/test_sublevel.gd
 run_godot_check sublevel-modifiers --script res://tests/test_sublevel_modifiers.gd
 run_godot_check sublevel-stepper --script res://tests/test_sublevel_stepper.gd

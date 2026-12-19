@@ -212,7 +212,7 @@ func _test_records() -> void:
 	game = _game(0)
 	_win(game)
 	_assert_false(game.records_enabled(), "legacy seed disables records")
-	_goal(game, "", "seed zero")
+	_goal(game, "NEXT GOAL · NEW WING · Numbered wings keep your records", "seed zero")
 	_dispose(game)
 
 

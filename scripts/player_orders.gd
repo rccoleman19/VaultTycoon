@@ -7171,9 +7171,16 @@ static func outcome_goal_text(record: Dictionary, relay_unlocked: bool, kind: St
 
 func _show_outcome_goal(won: bool, current: Dictionary) -> void:
 	_clear_outcome_goal()
-	if current.is_empty() or not game.ended or game.keep_running or game.away_active():
+	if not game.ended or game.keep_running or game.away_active():
 		return
 	if game.outcome != ("win" if won else "loss"):
+		return
+	if game.wing_seed == VaultGame.LEGACY_WING_SEED:
+		if won:
+			outcome_goal_label.text = "NEXT GOAL · NEW WING · Numbered wings keep your records"
+			outcome_goal_label.visible = true
+		return
+	if current.is_empty():
 		return
 	var records := game.wing_records()
 	# A fresh finish can outlive its sidecar. Only offer goals for a still-readable wing.
