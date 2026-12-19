@@ -6,6 +6,7 @@ const MAX_VISIBLE_ALERTS := 2
 const IDLE_CREW_WINDOW_S := 3.0
 const NEXT_HOLD_S := 2.0
 const OUTCOME_SAVE_CHANGED := "The save changed or is unavailable. Choose again."
+enum WinSaveWarning { NONE, FAILED, REFUSED }
 const VaultMilestones := preload("res://scripts/vault_milestones.gd")
 const VaultAway := preload("res://scripts/vault_away.gd")
 const AWAY_CARD_LINES := 10
@@ -161,6 +162,7 @@ var briefing_confirm_error: Label
 # The invoking button identifies both the pending outcome action and where Cancel returns.
 var _pending_outcome_button: Button
 var _outcome_snapshot: Dictionary = {}
+var _pending_win_warning := WinSaveWarning.NONE
 var _briefing_original_index := -1
 var menu_new_wing_button: Button
 var return_to_vault_button: Button
@@ -5376,6 +5378,15 @@ func _protected_outcome_save() -> Dictionary:
 	return {}
 
 
+func _win_save_warning() -> WinSaveWarning:
+	if outcome_panel.visible and game.can_keep_running():
+		if game.outcome_save_refused:
+			return WinSaveWarning.REFUSED
+		if game.outcome_save_failed:
+			return WinSaveWarning.FAILED
+	return WinSaveWarning.NONE
+
+
 func _request_outcome_wing(button: Button) -> void:
 	if is_new_shift_confirm_open() or game.away_active() or is_away_card_open():
 		return
@@ -5383,14 +5394,15 @@ func _request_outcome_wing(button: Button) -> void:
 		_show_loss_grade(false)
 	if outcome_panel.visible and game.ended and (game.can_keep_running() or (game.keep_running and game.outcome == "loss")):
 		var snapshot := _protected_outcome_save()
-		if not snapshot.is_empty():
+		var warning := _win_save_warning()
+		if warning != WinSaveWarning.NONE or not snapshot.is_empty():
 			_pending_outcome_button = button
 			_briefing_original_index = briefing_overlay.get_index()
 			# Moving from below the outcome shifts it down one index. Keep the away card above both.
 			briefing_overlay.get_parent().move_child(briefing_overlay, outcome_panel.get_index())
 			briefing_overlay.visible = true
 			briefing_panel.visible = false
-			_show_outcome_confirm(snapshot)
+			_show_outcome_confirm(snapshot, warning)
 			return
 	_start_outcome_wing(button)
 
@@ -5402,11 +5414,27 @@ func _start_outcome_wing(button: Button) -> void:
 		game.new_wing()
 
 
-func _show_outcome_confirm(snapshot: Dictionary) -> void:
+func _show_outcome_confirm(snapshot: Dictionary, warning: WinSaveWarning) -> void:
 	_outcome_snapshot = snapshot
+	_pending_win_warning = warning
 	var replay := _pending_outcome_button == outcome_replay_button
+	var lines := ["Replay this wing?" if replay else "Start a new wing?"]
+	if warning != WinSaveWarning.NONE:
+		if warning == WinSaveWarning.REFUSED:
+			lines.append("This win wasn't saved.\nA newer save was left untouched.")
+		else:
+			lines.append("This win isn't saved.")
+		lines.append("Leave now and you can't KEEP RUNNING\nfrom this win.")
+		if warning == WinSaveWarning.FAILED and snapshot.is_empty():
+			lines.append("Cancel to retry MENU → SAVE.")
+	if not snapshot.is_empty():
+		lines.append(_outcome_vault_warning(snapshot, replay))
+	briefing_confirm_label.text = "\n".join(lines)
+	_show_shift_confirm("REPLAY WING" if replay else "START NEW WING")
+
+
+func _outcome_vault_warning(snapshot: Dictionary, replay: bool) -> String:
 	var wing := wing_id(game._snapshot_wing_seed(snapshot), game._snapshot_sublevel(snapshot))
-	var heading := "Replay this wing?" if replay else "Start a new wing?"
 	var summary := "WING %s · DAY %d · " % [wing, continue_day(snapshot)]
 	var warning: String
 	if snapshot.has(VaultGame.KEEP_RUNNING_KEY):
@@ -5419,13 +5447,17 @@ func _show_outcome_confirm(snapshot: Dictionary) -> void:
 			warning = "You can still KEEP RUNNING.\nAfter BEGIN, use MENU → LOAD\nbefore SAVE or Day 2 replaces your save."
 		else:
 			warning = "This saved win can still KEEP RUNNING.\nLOAD brings it back until SAVE or Day 2."
-	briefing_confirm_label.text = "\n".join([heading, summary, warning])
-	_show_shift_confirm("REPLAY WING" if replay else "START NEW WING")
+	return summary + "\n" + warning
 
 
 func _confirm_outcome_wing() -> void:
+	if _pending_win_warning != WinSaveWarning.NONE and not (outcome_panel.visible and game.can_keep_running()):
+		_close_new_shift_confirm()
+		return
+	var warning := _win_save_warning()
 	var snapshot := _protected_outcome_save()
-	if snapshot.is_empty():
+	# Only a still-unsaved win shown without a disk vault can leave with an empty snapshot.
+	if snapshot.is_empty() and (not _outcome_snapshot.is_empty() or warning == WinSaveWarning.NONE):
 		cancel_new_shift()
 		game.status_message = OUTCOME_SAVE_CHANGED
 		game.status_message_left = 5.0
@@ -5434,8 +5466,8 @@ func _confirm_outcome_wing() -> void:
 			outcome_grade.text = OUTCOME_SAVE_CHANGED
 			outcome_grade.visible = true
 		return
-	if snapshot != _outcome_snapshot:
-		_show_outcome_confirm(snapshot)
+	if snapshot != _outcome_snapshot or warning != _pending_win_warning:
+		_show_outcome_confirm(snapshot, warning)
 		return
 	var button := _pending_outcome_button
 	_close_new_shift_confirm()
@@ -5486,6 +5518,7 @@ func _close_new_shift_confirm() -> void:
 		briefing_overlay.get_parent().move_child(briefing_overlay, _briefing_original_index)
 		_pending_outcome_button = null
 		_outcome_snapshot = {}
+		_pending_win_warning = WinSaveWarning.NONE
 		_briefing_original_index = -1
 	if _saving_to_switch:
 		_saving_to_switch = false

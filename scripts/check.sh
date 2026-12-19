@@ -54,6 +54,7 @@ run_godot_check postseal-help --script res://tests/test_postseal_help.gd
 run_godot_check away-help --script res://tests/test_away_help.gd
 run_godot_check outcome-vault-confirm --script res://tests/test_outcome_vault_confirm.gd
 run_godot_check outcome-away-hint --script res://tests/test_outcome_away_hint.gd
+run_godot_check unsaved-win-departure --script res://tests/test_unsaved_win_departure.gd
 run_godot_check mk2-air-gate --script res://tests/test_mk2_air_gate.gd
 run_godot_check mk2-fit-gate --script res://tests/test_mk2_fit_gate.gd
 run_godot_check keep-running --script res://tests/test_keep_running.gd
