@@ -286,7 +286,7 @@ func _test_queue_milestones() -> void:
 	game._refresh_milestone_status()
 	_expect_next(game, DAY_20, "select")
 	_assert_true(game.begin_deep_wing(), "begin the Deep Wing")
-	_expect_next(game, DAY_20, "select")
+	_expect_next(game, QUEUE_MARK % 2, "dig", "Queued builds are 8 salvage short. Dig rock and haul the rubble. The Deep Wing takes salvage once all builds finish and stock exceeds 24.")
 	for building: VaultBuilding in game.buildings:
 		if building.kind == AR:
 			building.manually_disabled = true

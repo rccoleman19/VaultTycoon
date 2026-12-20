@@ -90,6 +90,7 @@ run_godot_check comfort-room --script res://tests/test_comfort_room.gd
 run_godot_check expansion-funding-guidance --script res://tests/test_expansion_funding_guidance.gd
 run_godot_check reclaimer-funding-guidance --script res://tests/test_reclaimer_funding_guidance.gd
 run_godot_check annex-queue-funding --script res://tests/test_annex_queue_funding.gd
+run_godot_check deep-wing-salvage-recovery --script res://tests/test_deep_wing_salvage_recovery.gd
 run_godot_check contract-funding --script res://tests/test_contract_funding.gd
 run_godot_check prime-works --script res://tests/test_prime_works.gd
 run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_reclaimer.gd

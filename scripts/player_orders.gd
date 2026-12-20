@@ -8872,6 +8872,9 @@ func keep_running_default_step() -> Dictionary:
 		if not reclaimer_step.is_empty():
 			return reclaimer_step
 		return {"text": ANNEX_TEXT.next, "tool": "select"}
+	var recovery := _deep_wing_salvage_recovery_step()
+	if not recovery.is_empty():
+		return recovery
 	if game.annex_done:
 		if game.milestones_active():
 			var status := game.milestone_status()
@@ -8893,6 +8896,60 @@ func keep_running_default_step() -> Dictionary:
 				return {"text": next_text, "tool": "select"}
 		return reclaimer_next_step()
 	return {"text": KEEP_RUNNING_TEXT.next, "tool": "select"}
+
+
+# The Annex trickle has stopped. Restore salvage income before showing a milestone.
+func _deep_wing_salvage_recovery_step() -> Dictionary:
+	const RC := VaultBuilding.Kind.RECLAIMER
+	if (
+		not game.deep_wing_active or game.ended
+		or game.deep_wing_salvage >= game.deep_wing_salvage_quota()
+		or game.food_system.salvage > VaultGame.DEEP_WING_SALVAGE_FLOOR
+		or game.get_powered_building_count(RC) > 0
+	):
+		return {}
+	var power_step := _reclaimer_power_step()
+	if not power_step.is_empty():
+		return power_step
+
+	var completed := false
+	var enabled := false
+	var other_blueprint := false
+	for building: VaultBuilding in game.buildings:
+		if building.kind == RC and building.complete:
+			completed = true
+			if not building.manually_disabled:
+				enabled = true
+		elif building.kind != RC and not building.complete:
+			other_blueprint = true
+	if completed and not enabled:
+		return {
+			"text": "Next: YOU enable a Reclaimer · THEY earn salvage",
+			"tool": "select",
+			"help": "Select a completed Reclaimer and click ENABLE. A powered Reclaimer earns salvage for the Deep Wing, even while away.",
+		}
+
+	# Construction can spend the entire stock, including the Deep Wing reserve.
+	var shortfall := game.queued_build_commitment() - game.food_system.salvage
+	if shortfall > 0:
+		if other_blueprint:
+			return _fund_salvage_step("build queue", shortfall,
+				"Queued builds are %d salvage short. Dig rock and haul the rubble. The Deep Wing takes salvage once all builds finish and stock exceeds %d." % [shortfall, VaultGame.DEEP_WING_SALVAGE_FLOOR])
+		return _fund_blueprint_step(RC)
+	if completed:
+		return {}
+	if game.get_reclaimer_count() > 0:
+		return {
+			"text": "Next: YOU leave Haul + Craft on · THEY finish the Reclaimer",
+			"tool": "select",
+			"help": "Keep Haul + Craft above OFF so crew finish the Reclaimer. It needs %d power to earn salvage." % VaultBuilding.POWER_DEMAND[RC],
+		}
+	return {
+		"text": RECLAIMER_NEXT.first,
+		"tool": RECLAIM_TOOL,
+		"help": "The Deep Wing keeps %d salvage. Build a Reclaimer for %d salvage and supply %d power. It earns 1 salvage every %d s, even while away." % [
+			VaultGame.DEEP_WING_SALVAGE_FLOOR, VaultBuilding.COSTS[RC], VaultBuilding.POWER_DEMAND[RC], VaultBuilding.RECLAIM_SECONDS],
+	}
 
 
 # The keep-running fallback: place Reclaimers up to the cap (also while the Annex builds), then keep running.

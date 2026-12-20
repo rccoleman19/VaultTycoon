@@ -170,7 +170,7 @@ func _test_recovery() -> void:
 	game.food_system.salvage = COST - 1
 	await _show(game, PlayerOrders.DEEP_WING_TEXT.next)
 	_assert_true(game.begin_deep_wing(), "low salvage still allows a new stage")
-	await _show(game, PlayerOrders.DEEP_WING_TEXT.funding_next)
+	await _show(game, FIRST, "reclaim")
 	# Exercise the defensive fallback with a cached recovery goal and neither stage action.
 	game.deep_wing_active = false
 	game.deep_wing_stage = game.deep_wing_stages()
