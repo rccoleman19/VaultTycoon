@@ -499,6 +499,33 @@ func _test_recovery_layout() -> void:
 	await _check_rail(game.player_orders, "Dig + Haul")
 	_dispose(game)
 
+	game = _recovering()
+	# Expand the chamber without creating rubble that would reduce the rock count.
+	for y in range(8, 24):
+		for x in range(4, 46):
+			if game.map_grid.is_diggable(Vector2i(x, y)):
+				game.map_grid.cells[y * MapGrid.WIDTH + x] = MapGrid.Tile.FLOOR
+	game.map_grid.topology_revision += 1
+	var cells := game._annex_free_cells(556)
+	_assert_equal(cells.size(), 556, "room for 556 Charge Nodes")
+	for cell: Vector2i in cells:
+		_assert_true(game.place_blueprint(VaultBuilding.Kind.GENERATOR, cell), "queue Charge Node at %s" % cell)
+	var shortfall := game.queued_build_commitment() - game.food_system.salvage
+	var rocks := ceili(float(shortfall - game.job_system.get_uncredited_rubble()) / PlayerOrders.DIG_SALVAGE_YIELD)
+	_assert_equal(shortfall, 10008, "556 Charge Nodes salvage shortfall")
+	_assert_equal(rocks, 3336, "four-digit rock count")
+	for remaining: int in [rocks, 0]:
+		if remaining == 0:
+			game.job_system.queue_rubble(Vector2i(18, 11), shortfall)
+		_expect_deep_queue(game, shortfall, remaining)
+		var action := "%d rock" % remaining if remaining > 0 else "Dig + Haul"
+		var queue_context := "%d short, %s" % [shortfall, action]
+		await _check_rail(game.player_orders, queue_context)
+		print("GEOMETRY %s Next lines=%d help length=%d" % [queue_context,
+			game.player_orders.objective_label.get_line_count(),
+			str(game.player_orders._displayed_next_step.get("help", "")).length()])
+	_dispose(game)
+
 	game = _ten()
 	for also: bool in [true, false]:
 		if not also:
