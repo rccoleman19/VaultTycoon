@@ -352,6 +352,19 @@ func _build_interface() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
+	var tooltip_style := root.get_theme_stylebox("panel", "TooltipPanel").duplicate() as StyleBoxFlat
+	if tooltip_style == null:
+		tooltip_style = StyleBoxFlat.new()
+		tooltip_style.content_margin_left = 8
+		tooltip_style.content_margin_top = 2
+		tooltip_style.content_margin_right = 8
+		tooltip_style.content_margin_bottom = 2
+		tooltip_style.set_corner_radius_all(3)
+	tooltip_style.bg_color = Color("121b21")
+	var interface_theme := Theme.new()
+	interface_theme.set_stylebox("panel", "TooltipPanel", tooltip_style)
+	root.theme = interface_theme
+
 	var top_panel := Panel.new()
 	top_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top_panel.offset_bottom = 52.0
