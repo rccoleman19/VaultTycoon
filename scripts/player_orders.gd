@@ -9038,6 +9038,7 @@ const ANNEX_TEXT := {
 	"header": "ANNEX · meals %d/%d · salvage %d/%d",
 	"reserve": "Keep %d meals",
 	"minus": "−",
+	"minus_tooltip": "Keep fewer meals back: more go to the Annex.",
 	"plus": "+",
 	"next": "Next: YOU set the meal reserve · THEY build the Annex",
 	"done": "ANNEX COMPLETE",
@@ -9050,6 +9051,7 @@ const ANNEX_TEXT := {
 # Deep Wing (salvage sink slice 2) rides on the Annex card: one BEGIN button, then the same header/bar.
 const DEEP_WING_TEXT := {
 	"begin": "BEGIN DEEP WING %s · %d salvage · %d meals",
+	"minus_tooltip": "Keep fewer meals back: more go to the Deep Wing.",
 	"begin_tooltip": "Fund a new bunk, Grow Tray, Nutrient Station, Charge Node and crew member. Needs 4 free floor cells. Funding keeps 24 salvage in stock and uses the Annex's meal reserve.",
 	"header": "DEEP WING %s · meals %d/%d · salvage %d/%d",
 	"room": "DEEP WING %s READY · free %s",
@@ -9320,7 +9322,7 @@ func _build_annex_card(parent: Control) -> void:
 	annex_minus_button = Button.new()
 	annex_minus_button.text = ANNEX_TEXT.minus
 	annex_minus_button.custom_minimum_size = Vector2(26, 22)
-	annex_minus_button.tooltip_text = "Keep fewer meals back: more go to the Annex."
+	annex_minus_button.tooltip_text = ANNEX_TEXT.minus_tooltip
 	annex_minus_button.pressed.connect(func() -> void: game.set_annex_reserve(game.annex_reserve - VaultGame.ANNEX_RESERVE_STEP))
 	row.add_child(annex_minus_button)
 	annex_reserve_label = Label.new()
@@ -9431,11 +9433,61 @@ func annex_header_text() -> String:
 	return ANNEX_TEXT.header % [game.annex_meals, VaultGame.ANNEX_MEALS, game.annex_salvage, VaultGame.ANNEX_SALVAGE]
 
 
+# Mirror the independent checks in VaultGame._advance_annex and _advance_deep_wing.
+func _expansion_meals_line(deep_wing: bool) -> String:
+	var paid := game.deep_wing_meals if deep_wing else game.annex_meals
+	var quota := game.deep_wing_meals_quota() if deep_wing else VaultGame.ANNEX_MEALS
+	if paid >= quota:
+		return "Meals · complete"
+	for resident: VaultResident in game.residents:
+		if resident.alive and resident.needs.food < VaultGame.ANNEX_HUNGRY_FOOD:
+			return "Meals · waiting: a crew member is hungry"
+	if game.food_system.meals <= game.annex_reserve:
+		return "Meals · waiting: %d in stock, keeps %d" % [game.food_system.meals, game.annex_reserve]
+	return "Meals · contributing"
+
+
+func _expansion_salvage_line(deep_wing: bool) -> String:
+	var paid := game.deep_wing_salvage if deep_wing else game.annex_salvage
+	var quota := game.deep_wing_salvage_quota() if deep_wing else VaultGame.ANNEX_SALVAGE
+	if paid >= quota:
+		return "Salvage · complete"
+	for building: VaultBuilding in game.buildings:
+		if not building.complete:
+			return "Salvage · waiting: finish queued builds first"
+	var stock := game.food_system.salvage
+	if deep_wing and stock <= VaultGame.DEEP_WING_SALVAGE_FLOOR:
+		return "Salvage · waiting: %d in stock, keeps %d" % [stock, VaultGame.DEEP_WING_SALVAGE_FLOOR]
+	if stock <= 0:
+		return "Salvage · waiting: none in stock"
+	return "Salvage · contributing"
+
+
+func _refresh_expansion_guidance(funding: bool, deep_wing := false) -> void:
+	var tip := ""
+	if funding:
+		var title: String
+		if deep_wing:
+			var stage := game.deep_wing_stage
+			title = "Deep Wing %s for %s" % [VaultGame.deep_wing_numeral(stage), VaultGame.DEEP_WING_NAMES[stage]]
+		else:
+			title = "Annex for %s" % VaultGame.ANNEX_RESIDENT_NAME
+		var tick := VaultGame.DEEP_WING_TICK if deep_wing else VaultGame.ANNEX_TICK
+		tip = "%s · 1 meal and 1 salvage every %d s\n%s\n%s" % [
+			title, tick, _expansion_meals_line(deep_wing), _expansion_salvage_line(deep_wing),
+		]
+	annex_header.tooltip_text = tip
+	annex_header.mouse_filter = Control.MOUSE_FILTER_PASS if funding else Control.MOUSE_FILTER_IGNORE
+	annex_bar.tooltip_text = tip
+	annex_minus_button.tooltip_text = DEEP_WING_TEXT.minus_tooltip if deep_wing else ANNEX_TEXT.minus_tooltip
+
+
 func _refresh_annex() -> void:
 	if annex_box == null:
 		return
 	annex_box.visible = game.annex_active() or (game.keep_running and game.annex_done and not game.ended)
 	if not annex_box.visible:
+		_refresh_expansion_guidance(false)
 		deep_wing_button.visible = false
 		contract_button.visible = false
 		contract_payoff_label.visible = false
@@ -9448,7 +9500,9 @@ func _refresh_annex() -> void:
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	# Assigned once per refresh: hiding a control, even for a moment, drops its focus and any press.
 	var deep_wing_funding := open and room_short == 0 and game.deep_wing_stages() > 0 and game.deep_wing_active and not game.deep_wing_waiting_for_room() and not game.deep_wing_waiting_for_air()
-	annex_minus_button.get_parent().visible = (not open and room_short == 0) or deep_wing_funding
+	var funding := (not open and room_short == 0) or deep_wing_funding
+	annex_minus_button.get_parent().visible = funding
+	_refresh_expansion_guidance(funding, deep_wing_funding)
 	var deep_wing_shown := open and room_short == 0 and _refresh_deep_wing()
 	deep_wing_button.visible = deep_wing_shown and game.deep_wing_available()
 	var contracts_shown := deep_wing_shown and game.contracts_unlocked()
