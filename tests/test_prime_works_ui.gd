@@ -169,6 +169,11 @@ func _test_base_geometry() -> void:
 		_assert_variants_equal(rows, BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE, "rank 3 %s: card rows at 75c2ff84's rects" % label)
 		var box_rect: Rect2 = (BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE)[-1]
 		_assert_equal(game.player_orders.contract_auto_row.get_global_rect(), box_rect, "rank 3 %s: AUTO-SIGN and reserve at 75c2ff84's rect" % label)
+		var orders := game.player_orders
+		for control: Control in [orders.contract_auto_box, orders.contract_reserve_minus, orders.contract_reserve_label, orders.contract_reserve_plus]:
+			_assert_true(control.is_visible_in_tree(), "rank 3 %s: %s visible" % [label, control.name])
+		_assert_equal([orders.contract_auto_box.get_rect(), orders.contract_reserve_minus.get_rect(), orders.contract_reserve_label.get_rect(), orders.contract_reserve_plus.get_rect()],
+			[Rect2(0, 0, 192, 17), Rect2(196, 0, 17, 17), Rect2(217, 0, 46, 17), Rect2(267, 0, 17, 17)], "rank 3 %s: checkbox and reserve fill the row with 4 px gaps" % label)
 		_dispose(game)
 
 
