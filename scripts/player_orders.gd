@@ -8774,11 +8774,12 @@ func keep_running_next_step() -> Dictionary:
 		# The comfort card covers Rec and Med: Next points at it over those steps (latched or not)
 		# and over the calm default; other life-support steps (air, food, power) still lead.
 		var primary := _primary_next_step()
-		# A paid Annex waiting on floor comes first: the comfort blueprints would take cells it needs.
-		if _is_default_step(primary) and game.annex_waiting_for_room() and game.annex_room_short() > 0:
-			return keep_running_default_step()
 		if _is_latchable_step(primary) or _is_default_step(primary):
-			return {"text": COMFORT_TEXT.next, "tool": "select"}
+			# A paid Annex waiting for floor hides the Comfort card even during a care step.
+			var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
+			if room_short > 0:
+				return _annex_room_step(room_short)
+			return _comfort_next_step()
 		return primary
 	var step := _primary_next_step()
 	var now := game.keep_running_seconds
@@ -8837,6 +8838,14 @@ func _is_default_step(step: Dictionary) -> bool:
 	return true
 
 
+func _annex_room_step(room_short: int) -> Dictionary:
+	return {
+		"text": ANNEX_TEXT.room_next % VaultGame.annex_room_cells_text(room_short),
+		"help": ANNEX_TEXT.room_help % VaultGame.annex_room_cells_text(room_short),
+		"tool": "dig",
+	}
+
+
 func keep_running_default_step() -> Dictionary:
 	var deep_short := game.annex_room_short() if game.deep_wing_waiting_for_room() else 0
 	if deep_short > 0:
@@ -8849,13 +8858,9 @@ func keep_running_default_step() -> Dictionary:
 		return {"text": DEEP_WING_TEXT.air_next, "help": DEEP_WING_TEXT.air_help, "tool": "air"}
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	if room_short > 0:
-		return {
-			"text": ANNEX_TEXT.room_next % VaultGame.annex_room_cells_text(room_short),
-			"help": ANNEX_TEXT.room_help % VaultGame.annex_room_cells_text(room_short),
-			"tool": "dig",
-		}
+		return _annex_room_step(room_short)
 	if game.comfort_pending():
-		return {"text": COMFORT_TEXT.next, "tool": "select"}
+		return _comfort_next_step()
 	if game.annex_active():
 		# While the Annex builds, an actionable Reclaimer step (the first one, an affordable next one, or
 		# the power fix for a shed one) leads; with none to take, Next stays on the Annex.
@@ -9134,7 +9139,11 @@ const COMFORT_TREATABLE_HP := 95.0
 const COMFORT_TEXT := {
 	"header": "AFTER THE WIN · comfort",
 	"button": "Rec, Med Bed, power, light · %d",
+	"tooltip": "Queues a Rec Console and a Med Bed, plus a Charge Node and a Lumen if power or a dark bunk needs them. Crew build them from salvage.",
 	"next": "Next: YOU tap comfort · THEY build Rec + Med",
+	"room_button": "Free floor for comfort",
+	"room_tooltip": "No free floor for comfort fixtures.\nDig rock [E] or clear a stockpile zone [X] to make room.",
+	"room_next": "Next: YOU free floor for comfort · THEY build Rec + Med",
 }
 var comfort_box: VBoxContainer
 var comfort_header: Label
@@ -9177,7 +9186,6 @@ func _build_comfort_card(parent: Control) -> void:
 	comfort_button = Button.new()
 	comfort_button.clip_text = true
 	comfort_button.custom_minimum_size.y = 26
-	comfort_button.tooltip_text = "Queues a Rec Console and a Med Bed, plus a Charge Node and a Lumen if power or a dark bunk needs them. Crew build them from salvage."
 	comfort_button.pressed.connect(func() -> void:
 		game.apply_comfort()
 		refresh())
@@ -9189,7 +9197,24 @@ func _refresh_comfort() -> void:
 		return
 	comfort_box.visible = game.comfort_pending() and not (game.annex_waiting_for_room() and game.annex_room_short() > 0)
 	if comfort_box.visible:
-		comfort_button.text = COMFORT_TEXT.button % game.comfort_cost()
+		var plan := game.comfort_plan()
+		var blocked := plan.is_empty()
+		var cost := 0
+		for piece: Array in plan:
+			cost += int(VaultBuilding.COSTS[piece[0]])
+		comfort_button.disabled = blocked
+		comfort_button.text = COMFORT_TEXT.room_button if blocked else COMFORT_TEXT.button % cost
+		comfort_button.tooltip_text = COMFORT_TEXT.room_tooltip if blocked else COMFORT_TEXT.tooltip
+
+
+func _comfort_next_step() -> Dictionary:
+	if game.comfort_plan().is_empty():
+		return {
+			"text": COMFORT_TEXT.room_next,
+			"tool": "dig",
+			"help": COMFORT_TEXT.room_tooltip.replace("\n", " "),
+		}
+	return {"text": COMFORT_TEXT.next, "tool": "select"}
 
 
 const FOOD_PLAN_TEXT := {
