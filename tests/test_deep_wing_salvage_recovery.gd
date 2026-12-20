@@ -330,8 +330,8 @@ func _test_deep_waits() -> void:
 	game.deep_wing_meals = 40
 	game.deep_wing_salvage = 240
 	_assert_true(game.deep_wing_waiting_for_air(), "recruit needs air")
-	_expect_next(game, "Next: YOU place an Air Recycler · THEY open the Deep Wing", "air",
-		"One more resident would use all the air the powered Air Recyclers make. Place and power another Air Recycler.")
+	_expect_next(game, "Next: YOU enable an Air Recycler · THEY open the Deep Wing", "select",
+		"Select a disabled Air Recycler and click ENABLE. The recruit needs spare air from powered Recyclers.")
 	_zone_floor(game)
 	_assert_true(game.deep_wing_waiting_for_room(), "recruit needs room")
 	_expect_next(game, "Next: YOU free 4 floor cells · THEY open the Deep Wing", "dig",

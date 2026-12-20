@@ -282,7 +282,7 @@ func _test_waits() -> void:
 	_assert_true(game.deep_wing_waiting_for_air(), "the recruit needs air")
 	var orders := game.player_orders
 	var step := orders.keep_running_default_step()
-	_assert_equal([step.text, step.tool], [PlayerOrders.DEEP_WING_TEXT.air_next, "air"], "air precedes expansion")
+	_assert_equal([step.text, step.tool], ["Next: YOU enable an Air Recycler · THEY open the Deep Wing", "select"], "air precedes expansion")
 	var free := game._annex_free_cells(999)
 	for i in free.size() - 2:
 		game.map_grid.paint_stockpile(free[i])

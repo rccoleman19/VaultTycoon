@@ -8855,7 +8855,7 @@ func keep_running_default_step() -> Dictionary:
 			"tool": "dig",
 		}
 	if game.deep_wing_waiting_for_air():
-		return {"text": DEEP_WING_TEXT.air_next, "help": DEEP_WING_TEXT.air_help, "tool": "air"}
+		return _deep_wing_air_step()
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
 	if room_short > 0:
 		return _annex_room_step(room_short)
@@ -8896,6 +8896,49 @@ func keep_running_default_step() -> Dictionary:
 				return {"text": next_text, "tool": "select"}
 		return reclaimer_next_step()
 	return {"text": KEEP_RUNNING_TEXT.next, "tool": "select"}
+
+
+func _deep_wing_air_step() -> Dictionary:
+	const AR := VaultBuilding.Kind.AIR_RECYCLER
+	var shed := false
+	var disabled := false
+	var unfinished := false
+	for building: VaultBuilding in game.buildings:
+		if building.kind != AR:
+			continue
+		if not building.complete:
+			unfinished = true
+		elif building.powered:
+			continue
+		elif building.manually_disabled:
+			disabled = true
+		elif game.power_grid.is_building_shed(building.building_id):
+			shed = true
+		# A newly completed Recycler awaiting allocation needs no recovery.
+
+	if shed:
+		if _unfinished_charge_count() > 0:
+			return _charge_finish_step()
+		return {
+			"text": "Next: YOU place a Charge Node · THEY power the Air Recycler",
+			"tool": "generator",
+			"help": "The grid lacks available power for the Air Recycler. Place a Charge Node to add 7 power.",
+		}
+	if disabled:
+		return {
+			"text": "Next: YOU enable an Air Recycler · THEY open the Deep Wing",
+			"tool": "select",
+			"help": "Select a disabled Air Recycler and click ENABLE. The recruit needs spare air from powered Recyclers.",
+		}
+	if unfinished:
+		if _salvage_shortfall(AR) > 0:
+			return _fund_blueprint_step(AR)
+		return {
+			"text": "Next: YOU leave Haul + Craft on · THEY finish the Air Recycler",
+			"tool": "select",
+			"help": "Keep Haul + Craft above OFF so crew supply and finish the Air Recycler blueprint.",
+		}
+	return {"text": DEEP_WING_TEXT.air_next, "help": DEEP_WING_TEXT.air_help, "tool": "air"}
 
 
 # The Annex trickle has stopped. Restore salvage income before showing a milestone.
