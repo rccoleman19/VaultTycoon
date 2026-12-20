@@ -93,6 +93,7 @@ run_godot_check annex-queue-funding --script res://tests/test_annex_queue_fundin
 run_godot_check deep-wing-salvage-recovery --script res://tests/test_deep_wing_salvage_recovery.gd
 run_godot_check deep-wing-air-guidance --script res://tests/test_deep_wing_air_guidance.gd
 run_godot_check contract-funding --script res://tests/test_contract_funding.gd
+run_godot_check contract-reserve --script res://tests/test_contract_reserve.gd
 run_godot_check prime-works --script res://tests/test_prime_works.gd
 run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_reclaimer.gd
 run_godot_check prime-works-save --script res://tests/test_prime_works_save.gd

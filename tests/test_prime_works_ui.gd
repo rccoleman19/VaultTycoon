@@ -129,8 +129,9 @@ func _test_row() -> void:
 	orders.refresh()
 	await _layout()
 	_assert_false(orders.prime_works_button.visible, "rank 3: hidden")
-	_assert_equal(box.get_global_rect(), row.get_global_rect(), "rank 3: the CheckBox fills the row exactly")
-	_assert_equal(box.size, Vector2(RAIL_WIDTH, BASE_ROW_HEIGHT), "rank 3: 284 x 17 as at 75c2ff84")
+	_assert_equal(row.get_global_rect(), BASE_RANK3_IDLE[-1], "rank 3: the row keeps its 284 x 17 rect")
+	_assert_equal([box.get_rect(), orders.contract_reserve_minus.get_rect(), orders.contract_reserve_label.get_rect(), orders.contract_reserve_plus.get_rect()],
+		[Rect2(0, 0, 192, 17), Rect2(196, 0, 17, 17), Rect2(217, 0, 46, 17), Rect2(267, 0, 17, 17)], "rank 3: checkbox and reserve fill the row with 4 px gaps")
 	var rects: Array = []
 	for child: Node in orders.annex_box.get_children():
 		rects.append([child.name, (child as Control).visible, (child as Control).get_global_rect()])
@@ -167,7 +168,7 @@ func _test_base_geometry() -> void:
 			_assert_true(payoff != null and payoff.is_visible_in_tree(), "rank 3 running: ContractPayoff visible")
 		_assert_variants_equal(rows, BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE, "rank 3 %s: card rows at 75c2ff84's rects" % label)
 		var box_rect: Rect2 = (BASE_RANK3_RUNNING if running else BASE_RANK3_IDLE)[-1]
-		_assert_equal(game.player_orders.contract_auto_box.get_global_rect(), box_rect, "rank 3 %s: the CheckBox at 75c2ff84's rect" % label)
+		_assert_equal(game.player_orders.contract_auto_row.get_global_rect(), box_rect, "rank 3 %s: AUTO-SIGN and reserve at 75c2ff84's rect" % label)
 		_dispose(game)
 
 

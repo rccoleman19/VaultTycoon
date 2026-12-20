@@ -9204,6 +9204,9 @@ const CONTRACT_TEXT := {
 var contract_button: Button
 var contract_payoff_label: Label
 var contract_auto_box: CheckBox
+var contract_reserve_minus: Button
+var contract_reserve_label: Label
+var contract_reserve_plus: Button
 # PRIME WORKS (slice 5): a WORKS button beside AUTO-SIGN opens a modal on the Work Priorities pattern.
 const PRIME_WORKS_TEXT := {
 	"button": "WORKS",
@@ -9521,23 +9524,63 @@ func _build_annex_card(parent: Control) -> void:
 	contract_auto_row.add_theme_constant_override("separation", 4)
 	annex_box.add_child(contract_auto_row)
 	contract_auto_row.add_child(contract_auto_box)
-	prime_works_button = Button.new()
-	prime_works_button.name = "PrimeWorksButton"
-	prime_works_button.visible = false
-	prime_works_button.flat = true
-	prime_works_button.text = PRIME_WORKS_TEXT.button
+	prime_works_button = _contract_row_button("PrimeWorksButton", PRIME_WORKS_TEXT.button)
 	prime_works_button.tooltip_text = PRIME_WORKS_TEXT.button_tooltip
-	prime_works_button.add_theme_font_size_override("font_size", 12)
-	prime_works_button.add_theme_color_override("font_color", Color("efc56b"))
+	prime_works_button.pressed.connect(show_prime_works.bind(true))
+	contract_reserve_minus = _contract_row_button("ContractReserveMinus", ANNEX_TEXT.minus)
+	contract_reserve_label = Label.new()
+	contract_reserve_label.name = "ContractReserveLabel"
+	contract_reserve_label.visible = false
+	contract_reserve_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	contract_reserve_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	contract_reserve_label.add_theme_font_size_override("font_size", 12)
+	contract_auto_row.add_child(contract_reserve_label)
+	# Reserve the widest caption even when the current value has one digit.
+	contract_reserve_label.text = "Keep %d" % VaultGame.ANNEX_RESERVE_MAX
+	contract_reserve_label.custom_minimum_size.x = contract_reserve_label.get_combined_minimum_size().x
+	contract_reserve_plus = _contract_row_button("ContractReservePlus", ANNEX_TEXT.plus)
+	for button: Button in [contract_reserve_minus, contract_reserve_plus]:
+		button.custom_minimum_size.x = 17
+	contract_reserve_minus.pressed.connect(_change_contract_reserve.bind(-VaultGame.ANNEX_RESERVE_STEP))
+	contract_reserve_plus.pressed.connect(_change_contract_reserve.bind(VaultGame.ANNEX_RESERVE_STEP))
+
+
+func _contract_row_button(node_name: String, caption: String) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.visible = false
+	button.flat = true
+	button.text = caption
+	button.add_theme_font_size_override("font_size", 12)
+	button.add_theme_color_override("font_color", Color("efc56b"))
 	for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled", "focus"]:
 		var tight := StyleBoxEmpty.new()
 		tight.content_margin_left = 2
 		tight.content_margin_right = 2
 		tight.content_margin_top = 0
 		tight.content_margin_bottom = 0
-		prime_works_button.add_theme_stylebox_override(state, tight)
-	prime_works_button.pressed.connect(show_prime_works.bind(true))
-	contract_auto_row.add_child(prime_works_button)
+		button.add_theme_stylebox_override(state, tight)
+	contract_auto_row.add_child(button)
+	return button
+
+
+func _change_contract_reserve(delta: int) -> void:
+	if not contract_auto_box.is_visible_in_tree() or contract_auto_box.disabled or game.away_active():
+		return
+	# The briefing also covers WELCOME BACK, the ledger and New Wing confirmation.
+	if is_briefing_open() or outcome_panel.visible or breach_warning_panel.visible or is_work_priorities_open() or is_prime_works_open():
+		return
+	game.set_annex_reserve(game.annex_reserve + delta)
+	refresh()
+
+
+func _show_contract_row(shown: bool) -> void:
+	contract_auto_row.visible = shown
+	contract_auto_box.visible = shown
+	prime_works_button.visible = shown and game.contracts_done >= VaultGame.CONTRACT_SLOT_RANKS
+	contract_reserve_minus.visible = shown
+	contract_reserve_label.visible = shown
+	contract_reserve_plus.visible = shown
 
 
 func annex_header_text() -> String:
@@ -9603,9 +9646,7 @@ func _refresh_annex() -> void:
 		contract_button.visible = false
 		contract_payoff_label.visible = false
 		contract_payoff_label.text = ""
-		contract_auto_box.visible = false
-		contract_auto_row.visible = false
-		prime_works_button.visible = false
+		_show_contract_row(false)
 		return
 	var open := game.annex_done
 	var room_short := game.annex_room_short() if game.annex_waiting_for_room() else 0
@@ -9619,9 +9660,7 @@ func _refresh_annex() -> void:
 	var contracts_shown := deep_wing_shown and game.contracts_unlocked()
 	contract_button.visible = contracts_shown and not game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE
 	contract_payoff_label.visible = contracts_shown and game.contract_active and game.contracts_done < VaultGame.CONTRACT_MAX_DONE and not outcome_panel.visible
-	contract_auto_box.visible = contracts_shown
-	contract_auto_row.visible = contracts_shown
-	prime_works_button.visible = contracts_shown and game.contracts_done >= VaultGame.CONTRACT_SLOT_RANKS
+	_show_contract_row(contracts_shown)
 	if deep_wing_shown:
 		return
 	if room_short > 0:
@@ -9746,6 +9785,25 @@ func _refresh_contracts() -> void:
 	contract_auto_box.disabled = game.away_active()
 	prime_works_button.text = prime_works_button_text()
 	prime_works_button.disabled = game.away_active()
+	_refresh_contract_reserve()
+
+
+func _refresh_contract_reserve() -> void:
+	var reserve := game.annex_reserve
+	contract_reserve_label.text = "Keep %d" % reserve
+	contract_reserve_minus.disabled = contract_auto_box.disabled or reserve <= VaultGame.ANNEX_RESERVE_MIN
+	contract_reserve_plus.disabled = contract_auto_box.disabled or reserve >= VaultGame.ANNEX_RESERVE_MAX
+	var offers_left := game.contracts_done < VaultGame.CONTRACT_MAX_DONE
+	var tip := "Meal reserve · %d" % reserve
+	if offers_left:
+		var meals := game.contract_meals_floor()
+		tip += "\nContracts need %d meals, including %d for the crew." % [meals, meals - VaultGame.CONTRACT_MEALS]
+	tip += "\nFeasts need %d meals and nobody hungry." % game.feast_threshold()
+	if offers_left:
+		tip += "\nAUTO-SIGN uses this reserve, even while away."
+	contract_reserve_label.tooltip_text = tip
+	contract_reserve_minus.tooltip_text = "Lower the meal reserve by %d.\n" % VaultGame.ANNEX_RESERVE_STEP + tip
+	contract_reserve_plus.tooltip_text = "Raise the meal reserve by %d.\n" % VaultGame.ANNEX_RESERVE_STEP + tip
 
 
 func prime_works_button_text() -> String:
