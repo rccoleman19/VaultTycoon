@@ -8862,8 +8862,12 @@ func keep_running_default_step() -> Dictionary:
 	if game.comfort_pending():
 		return _comfort_next_step()
 	if game.annex_active():
-		# While the Annex builds, an actionable Reclaimer step (the first one, an affordable next one, or
-		# the power fix for a shed one) leads; with none to take, Next stays on the Annex.
+		# Unfinished builds block Annex salvage. Fund them before offering the first Reclaimer.
+		if game.annex_salvage < VaultGame.ANNEX_SALVAGE and game.get_reclaimer_count() == 0:
+			var shortfall := game.queued_build_commitment() - game.food_system.salvage
+			if shortfall > 0:
+				return _fund_salvage_step("build queue", shortfall,
+					"Queued builds are %d salvage short. Dig rock and haul the rubble. The Annex takes salvage once all builds finish." % shortfall)
 		var reclaimer_step := reclaimer_next_step(true)
 		if not reclaimer_step.is_empty():
 			return reclaimer_step
