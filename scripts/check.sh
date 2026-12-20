@@ -165,6 +165,7 @@ run_godot_check mood-recreation --script res://tests/test_mood_recreation.gd
 run_godot_check meal-runway --script res://tests/test_meal_runway.gd
 run_godot_check frugal-meal-estimate --script res://tests/test_frugal_meal_estimate.gd
 run_godot_check food-plan-card --script res://tests/test_food_plan_card.gd
+run_godot_check food-plan-honesty --script res://tests/test_food_plan_honesty.gd
 run_godot_check food-card-next-step --script res://tests/test_food_card_next_step.gd
 run_godot_check spend-nudge-food-first --script res://tests/test_spend_nudge_food_first.gd
 run_godot_check cook-auto-food-step --script res://tests/test_cook_auto_food_step.gd

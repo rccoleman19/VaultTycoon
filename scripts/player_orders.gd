@@ -9338,6 +9338,12 @@ const FOOD_PLAN_TEXT := {
 	"button": "%s · %d",
 	"held": "Keep %d salvage for the hatch",
 	"short": "Need %d salvage: %s",
+	"floor": "Need %d free floor cell%s",
+	"full_tip": "Queues %s · %d salvage.\nYour crew builds them. Held while the hatch still needs its patch salvage.",
+	"partial_tip": "Queues only %s · %d salvage.\nStill needed: %s.\nHeld while the hatch still needs its patch salvage.",
+	"held_tip": "Held: the hatch still needs %d salvage for its patch.",
+	"short_tip": "Needs %d salvage free for %s.",
+	"floor_tip": "Not enough free floor: needs %d, has %d.\nDig rock [E] or clear stockpile cells [X] to make room.",
 }
 const FOOD_PLAN_NAMES := {VaultBuilding.Kind.GENERATOR: "Charge", VaultBuilding.Kind.KITCHEN: "Station", VaultBuilding.Kind.GROW_TRAY: "Tray"}
 const FOOD_PLAN_STEP_NAMES := {VaultBuilding.Kind.GENERATOR: "Charge Node", VaultBuilding.Kind.KITCHEN: "Nutrient Station", VaultBuilding.Kind.GROW_TRAY: "Grow Tray"}
@@ -9360,11 +9366,47 @@ func _build_food_plan_card(parent: Control) -> void:
 	food_plan_button.name = "FoodPlanButton"
 	food_plan_button.clip_text = true
 	food_plan_button.custom_minimum_size.y = 26
-	food_plan_button.tooltip_text = "Queues a Nutrient Station and a Grow Tray, plus a Charge Node first if power is short. Held while the hatch still needs its patch salvage."
-	food_plan_button.pressed.connect(func() -> void:
-		game.apply_food_plan(_food_plan_lead_kind())
-		refresh())
+	food_plan_button.pressed.connect(_on_food_plan_pressed)
 	food_plan_box.add_child(food_plan_button)
+
+
+func _food_plan_names(kinds: Array[int], articles := false) -> String:
+	var names: Array[String] = []
+	for kind in kinds:
+		names.append(("a " if articles else "") + FOOD_PLAN_STEP_NAMES[kind])
+	var last: String = names.pop_back()
+	return last if names.is_empty() else ", ".join(names) + " and " + last
+
+
+# Next can move a piece to the front without changing which pieces the tap covers.
+func _food_plan_is_full(offer: Array[int], plan: Array[int]) -> bool:
+	return offer.size() == plan.size() and plan.all(offer.has)
+
+
+func _on_food_plan_pressed() -> void:
+	var lead := _food_plan_lead_kind()
+	var offer := game.food_plan_offer(lead)
+	var free := game._annex_free_cell_count(offer.size())
+	if not offer.is_empty() and free < offer.size():
+		var need := offer.size() - free
+		game.status_message = "Not enough free floor for %s; free %d floor cell%s first." % [_food_plan_names(offer), need, "" if need == 1 else "s"]
+		game.status_message_left = 4.0
+		refresh()
+		return
+
+	var cost := game.food_plan_offer_cost(lead)
+	var full_plan := game.food_plan_kinds()
+	var generators := game._count_buildings(VaultBuilding.Kind.GENERATOR)
+	if game.apply_food_plan(lead) and game.status_message == VaultGame.FOOD_PLAN_STATUS:
+		var power_short := game._planned_power_spare() < 0
+		if power_short or not _food_plan_is_full(offer, full_plan):
+			var receipt := "Food plan queued: %s · %d salvage." % [_food_plan_names(offer), cost]
+			var has_food := game._count_buildings(VaultBuilding.Kind.KITCHEN) > 0 or game._count_buildings(VaultBuilding.Kind.GROW_TRAY) > 0
+			var added_node := offer.has(VaultBuilding.Kind.GENERATOR) or game._count_buildings(VaultBuilding.Kind.GENERATOR) > generators
+			if power_short and has_food and not added_node:
+				receipt += " Power still short: build a Charge Node."
+			game.status_message = receipt
+	refresh()
 
 
 func _refresh_food_plan() -> void:
@@ -9376,17 +9418,13 @@ func _refresh_food_plan() -> void:
 		return
 	var lead := _food_plan_lead_kind()
 	var offer := game.food_plan_offer(lead)
-	food_plan_button.disabled = offer.is_empty()
-	if offer.size() == 1:
-		food_plan_button.text = FOOD_PLAN_TEXT.button % [FOOD_PLAN_STEP_NAMES[offer[0]], game.food_plan_offer_cost(lead)]
-	elif not offer.is_empty():
-		var names: Array[String] = []
-		for kind in offer:
-			names.append(FOOD_PLAN_NAMES[kind])
-		food_plan_button.text = FOOD_PLAN_TEXT.button % [" + ".join(names), game.food_plan_offer_cost(lead)]
-	elif game.food_plan_patch_owed() > 0:
-		food_plan_button.text = FOOD_PLAN_TEXT.held % game.food_plan_patch_owed()
-	else:
+	if offer.is_empty():
+		food_plan_button.disabled = true
+		var owed := game.food_plan_patch_owed()
+		if owed > 0:
+			food_plan_button.text = FOOD_PLAN_TEXT.held % owed
+			food_plan_button.tooltip_text = FOOD_PLAN_TEXT.held_tip % owed
+			return
 		var want := lead
 		if want < 0:
 			want = game.food_plan_kinds()[-1]
@@ -9394,7 +9432,34 @@ func _refresh_food_plan() -> void:
 				if game._count_buildings(kind) == 0:
 					want = kind
 					break
-		food_plan_button.text = FOOD_PLAN_TEXT.short % [int(VaultBuilding.COSTS[want]), FOOD_PLAN_STEP_NAMES[want]]
+		var short := [int(VaultBuilding.COSTS[want]), FOOD_PLAN_STEP_NAMES[want]]
+		food_plan_button.text = FOOD_PLAN_TEXT.short % short
+		food_plan_button.tooltip_text = FOOD_PLAN_TEXT.short_tip % short
+		return
+
+	var free := game._annex_free_cell_count(offer.size())
+	food_plan_button.disabled = free < offer.size()
+	if food_plan_button.disabled:
+		var need := offer.size() - free
+		food_plan_button.text = FOOD_PLAN_TEXT.floor % [need, "" if need == 1 else "s"]
+		food_plan_button.tooltip_text = FOOD_PLAN_TEXT.floor_tip % [offer.size(), free]
+		return
+
+	var cost := game.food_plan_offer_cost(lead)
+	if offer.size() == 1:
+		food_plan_button.text = FOOD_PLAN_TEXT.button % [FOOD_PLAN_STEP_NAMES[offer[0]], cost]
+	else:
+		var names: Array[String] = []
+		for kind in offer:
+			names.append(FOOD_PLAN_NAMES[kind])
+		food_plan_button.text = FOOD_PLAN_TEXT.button % [" + ".join(names), cost]
+	var plan := game.food_plan_kinds()
+	if _food_plan_is_full(offer, plan):
+		food_plan_button.tooltip_text = FOOD_PLAN_TEXT.full_tip % [_food_plan_names(offer, true), cost]
+	else:
+		for kind in offer:
+			plan.erase(kind)
+		food_plan_button.tooltip_text = FOOD_PLAN_TEXT.partial_tip % [_food_plan_names(offer, true), cost, _food_plan_names(plan, true)]
 
 
 # The food build the displayed Next asks the player to place, or -1.
