@@ -133,6 +133,17 @@ func _expect_inactive(orders: PlayerOrders, header: String) -> void:
 	_assert_false(orders.annex_minus_button.is_visible_in_tree(), header + " no stepper")
 
 
+func _check_deep_wing_boundaries(game: VaultGame) -> void:
+	var resident := game.residents[-1]
+	_assert_true(resident.alive, "the latest recruit can block meals")
+	resident.needs.food = 29.0
+	_check_tick(game, 9, 25, HUNGRY, SALVAGE_IN)
+	resident.needs.food = 30.0
+	_check_tick(game, 9, 25, MEALS_IN, SALVAGE_IN)
+	_check_tick(game, 8, 25, RESERVE, SALVAGE_IN)
+	_check_tick(game, 9, 24, MEALS_IN, AT_FLOOR)
+
+
 func _test_transitions() -> void:
 	var game := _running()
 	var orders := game.player_orders
@@ -144,6 +155,14 @@ func _test_transitions() -> void:
 	game._advance_annex(5.0)
 	_expect_inactive(orders, "ANNEX READY · free 4 floor cells")
 	_free_floor(game)
+	# While paused, Eko still awaits reconciliation, but the card follows the floor
+	# shortage and already shows the funding header and stepper with both quotas met.
+	_assert_true(game.user_paused, "floor cleared while paused")
+	_assert_true(game.annex_waiting_for_room(), "Eko has not moved in yet")
+	_assert_equal(game.annex_room_short(), 0, "enough floor for the Annex")
+	_expect_guidance(orders, ANNEX_TITLE + "\nMeals · complete\nSalvage · complete")
+	_assert_equal(orders.annex_header.text, "ANNEX · meals 30/30 · salvage 150/150", "paid Annex before reconciliation")
+	_assert_equal(orders.annex_bar.value, 1.0, "paid Annex full bar")
 	game._advance_annex(0.1)
 	_assert_true(game.annex_resident() != null, "Eko moved in")
 	# All current wings offer BEGIN on the open Annex card.
@@ -151,6 +170,8 @@ func _test_transitions() -> void:
 		_expect_inactive(orders, "ANNEX OPEN · %d crew · vault stable" % (5 + stage))
 		_assert_true(orders.deep_wing_button.is_visible_in_tree(), "idle BEGIN")
 		_assert_true(game.begin_deep_wing(), "begin stage %d" % (stage + 1))
+		_check_deep_wing_boundaries(game)
+		_stock(game, 500, 100)
 		game.deep_wing_meals = game.deep_wing_meals_quota() - 1
 		game.deep_wing_salvage = game.deep_wing_salvage_quota() - 1
 		_expect_guidance(orders, DEEP_TITLES[stage] + BOTH_IN, true)
@@ -160,6 +181,10 @@ func _test_transitions() -> void:
 		if stage == 0:
 			_expect_inactive(orders, "DEEP WING I READY · free 4 floor cells")
 			_free_floor(game)
+			# Deep Wing room wait requires a positive shortage, so air takes over immediately.
+			_assert_false(game.deep_wing_waiting_for_room(), "Hale has room")
+			_assert_true(game.deep_wing_waiting_for_air(), "Hale needs air before reconciliation")
+			_expect_inactive(orders, "DEEP WING I READY · add an Air Recycler")
 			game._advance_deep_wing(0.1)
 			_expect_inactive(orders, "DEEP WING I READY · add an Air Recycler")
 			_add(game, VaultBuilding.Kind.GENERATOR)
