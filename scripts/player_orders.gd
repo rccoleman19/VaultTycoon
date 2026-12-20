@@ -456,7 +456,6 @@ func _build_interface() -> void:
 	upgrade_offer_button.visible = false
 	upgrade_offer_button.custom_minimum_size.y = 26
 	upgrade_offer_button.clip_text = true
-	upgrade_offer_button.tooltip_text = "Optional post-seal Mk II fit: selects the fixture; buy it in the inspector. Charge Mk II gives +3 power for a second Grow Tray."
 	upgrade_offer_button.pressed.connect(_on_upgrade_offer_pressed)
 	summary.add_child(upgrade_offer_button)
 	wing_orders_box = VBoxContainer.new()
@@ -8020,7 +8019,6 @@ func _build_idle_start_card(parent: Control) -> void:
 	idle_start_button = Button.new()
 	idle_start_button.clip_text = true
 	idle_start_button.custom_minimum_size.y = 26
-	idle_start_button.tooltip_text = "Queues the standard opening: dig marks, two Bunks, a Charge Node, a Nutrient Station and a Grow Tray. Step 2 offers the Air Recycler."
 	idle_start_button.pressed.connect(_on_idle_start_pressed)
 	idle_start_box.add_child(idle_start_button)
 	idle_start_dismiss_button = Button.new()
@@ -8043,12 +8041,17 @@ func _refresh_idle_start() -> void:
 	if offer:
 		idle_start_header.text = IDLE_START_TEXT.header_1
 		idle_start_button.text = IDLE_START_TEXT.start
+		idle_start_button.tooltip_text = "Queues the standard opening: dig marks, two Bunks, a Charge Node, a Nutrient Station and a Grow Tray. Step 2 offers the Air Recycler."
 	elif air:
 		idle_start_header.text = IDLE_START_TEXT.header_2
 		idle_start_button.text = IDLE_START_TEXT.air % int(VaultBuilding.COSTS[VaultBuilding.Kind.AIR_RECYCLER])
+		idle_start_button.tooltip_text = "Places an Air Recycler blueprint at the recommended spot.\nIf the spot is taken, use AIR to place one elsewhere."
 	elif bunks:
 		idle_start_header.text = IDLE_START_TEXT.header_3
 		idle_start_button.text = "Queue 2 bunks" if _next_kind_affordable(VaultBuilding.Kind.BED) else IDLE_START_TEXT.bunks
+		idle_start_button.tooltip_text = "Starts reclamation and grants %d salvage immediately.\nQueues two bunks near the starting room.\nIf there is no room, place them with BUNK." % VaultGame.RECLAIM_START_SALVAGE
+	else:
+		idle_start_button.tooltip_text = ""
 
 
 func _on_idle_start_pressed() -> void:
@@ -8177,6 +8180,10 @@ func _spend_named_affordable(kind: int) -> bool:
 	return kind >= 0 and game.food_plan_spendable() >= int(VaultBuilding.COSTS.get(kind, 0))
 
 
+func _spend_build_tooltip(kind: int) -> String:
+	return "Places a %s blueprint on reachable free floor.\nYour crew builds it. Use CANCEL [X] to remove it before completion." % VaultBuilding.KIND_NAMES[kind]
+
+
 func _refresh_upgrade_offer() -> void:
 	if upgrade_offer_button == null:
 		return
@@ -8187,16 +8194,25 @@ func _refresh_upgrade_offer() -> void:
 		upgrade_offer_button.visible = bunks > 0
 		if bunks > 0:
 			upgrade_offer_button.text = "Spend %d: place %s" % [bunks * int(VaultBuilding.COSTS[VaultBuilding.Kind.BED]), "1 bunk" if bunks == 1 else "%d bunks" % bunks]
+			upgrade_offer_button.tooltip_text = (
+				"Places a bunk blueprint on reachable free floor.\nYour crew builds it. Use CANCEL [X] to remove it before completion."
+				if bunks == 1
+				else "Places up to %d bunk blueprints on reachable free floor.\nYour crew builds them. Use CANCEL [X] before completion." % bunks
+			)
+		else:
+			upgrade_offer_button.tooltip_text = ""
 		_refresh_wing_orders()
 		_refresh_also()
 		return
 	if _is_finish_bunks_step(_displayed_next_step):
 		upgrade_offer_button.visible = false
+		upgrade_offer_button.tooltip_text = ""
 		_refresh_wing_orders()
 		_refresh_also()
 		return
 	if bool(_displayed_next_step.get("hold_air_finish", false)):
 		upgrade_offer_button.visible = false
+		upgrade_offer_button.tooltip_text = ""
 		_refresh_wing_orders()
 		_refresh_also()
 		return
@@ -8205,12 +8221,16 @@ func _refresh_upgrade_offer() -> void:
 		upgrade_offer_button.visible = _spend_named_affordable(named) and _day7_charge_live(_displayed_next_step)
 		if upgrade_offer_button.visible:
 			upgrade_offer_button.text = "Spend %d: build %s" % [int(VaultBuilding.COSTS[named]), VaultBuilding.KIND_NAMES[named]]
+			upgrade_offer_button.tooltip_text = _spend_build_tooltip(named)
+		else:
+			upgrade_offer_button.tooltip_text = ""
 		_refresh_wing_orders()
 		_refresh_also()
 		return
 	var target := _upgrade_offer_target()
 	if _spend_fit_withheld(target):
 		upgrade_offer_button.visible = false
+		upgrade_offer_button.tooltip_text = ""
 		_refresh_wing_orders()
 		_refresh_also()
 		return
@@ -8218,8 +8238,12 @@ func _refresh_upgrade_offer() -> void:
 	upgrade_offer_button.visible = target != null or nudge >= 0
 	if target != null:
 		upgrade_offer_button.text = upgrade_offer_text(target)
+		upgrade_offer_button.tooltip_text = "Optional post-seal Mk II fit: selects the fixture; buy it in the inspector. Charge Mk II gives +3 power for a second Grow Tray."
 	elif nudge >= 0:
 		upgrade_offer_button.text = "Spend %d: build %s" % [upgrade_offer_cost(nudge), VaultBuilding.KIND_NAMES[nudge]]
+		upgrade_offer_button.tooltip_text = _spend_build_tooltip(nudge)
+	else:
+		upgrade_offer_button.tooltip_text = ""
 	_refresh_wing_orders()
 	_refresh_also()
 
