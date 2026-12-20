@@ -9019,6 +9019,17 @@ func reclaimer_next_step(actionable_only := false) -> Dictionary:
 	return _expansion_step(ExpansionMode.ANNEX if actionable_only else ExpansionMode.FULL)
 
 
+func _all_completed_reclaimers_disabled() -> bool:
+	var completed := false
+	for building: VaultBuilding in game.buildings:
+		if building.kind != VaultBuilding.Kind.RECLAIMER or not building.complete:
+			continue
+		if not building.manually_disabled:
+			return false
+		completed = true
+	return completed
+
+
 # The Annex only yields to Reclaimer steps. A dated goal yields to any expansion action,
 # but keeps its countdown over passive updates and an unaffordable first Reclaimer.
 func _expansion_step(mode: ExpansionMode) -> Dictionary:
@@ -9029,6 +9040,21 @@ func _expansion_step(mode: ExpansionMode) -> Dictionary:
 	var power_step := _reclaimer_power_step()
 	if not power_step.is_empty():
 		return power_step
+	# Restore income for free before suggesting another Reclaimer.
+	if (
+		mode == ExpansionMode.FULL and game.contracts_unlocked()
+		and not game.ended and not game.contract_active
+		and _all_completed_reclaimers_disabled()
+		and (game.contracts_done >= VaultGame.CONTRACT_MAX_DONE or game.contract_signable() == "salvage")
+	):
+		var text := "Next: YOU enable a Reclaimer · THEY earn salvage"
+		if game.contracts_done < VaultGame.CONTRACT_MAX_DONE:
+			text += " for Contract %d" % game.contract_number()
+		return {
+			"text": text,
+			"tool": "select",
+			"help": "Select a disabled Reclaimer and click ENABLE. A powered Reclaimer earns salvage, even while away.",
+		}
 	# The slot count includes blueprints. Only fund them until the first Reclaimer is built.
 	if (
 		count > 0
