@@ -8925,6 +8925,13 @@ func _expansion_step(mode: ExpansionMode) -> Dictionary:
 	var power_step := _reclaimer_power_step()
 	if not power_step.is_empty():
 		return power_step
+	# The slot count includes blueprints. Only fund them until the first Reclaimer is built.
+	if (
+		count > 0
+		and game.get_completed_building_count(VaultBuilding.Kind.RECLAIMER, true) == 0
+		and _salvage_shortfall(VaultBuilding.Kind.RECLAIMER) > 0
+	):
+		return _fund_blueprint_step(VaultBuilding.Kind.RECLAIMER)
 	var cap := game.reclaimer_cap()
 	if count > 0 and count < cap and game.food_plan_spendable() >= cost:
 		return {"text": RECLAIMER_NEXT.more % [count + 1, cap], "tool": RECLAIM_TOOL}

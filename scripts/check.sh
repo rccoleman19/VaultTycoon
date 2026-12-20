@@ -88,6 +88,7 @@ run_godot_check tooltip-legibility --script res://tests/test_tooltip_legibility.
 run_godot_check spend-tooltip --script res://tests/test_spend_tooltip.gd
 run_godot_check comfort-room --script res://tests/test_comfort_room.gd
 run_godot_check expansion-funding-guidance --script res://tests/test_expansion_funding_guidance.gd
+run_godot_check reclaimer-funding-guidance --script res://tests/test_reclaimer_funding_guidance.gd
 run_godot_check contract-funding --script res://tests/test_contract_funding.gd
 run_godot_check prime-works --script res://tests/test_prime_works.gd
 run_godot_check prime-works-reclaimer --script res://tests/test_prime_works_reclaimer.gd
